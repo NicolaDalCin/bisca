@@ -1,0 +1,287 @@
+export type ItalianSuit = 'coppe' | 'denari' | 'bastoni' | 'spade';
+export type FrenchSuit = 'hearts' | 'diamonds' | 'clubs' | 'spades';
+export type Suit = ItalianSuit | FrenchSuit;
+export type DeckStyle = 'trevigiane' | 'francesi';
+export type DeckKind = 'italian40' | 'french36' | 'french52';
+
+export interface Card {
+  id: string;
+  suit: Suit;
+  /**
+   * For italian40: 1=Asso, 2..7, 8=Fante, 9=Cavallo, 10=Re
+   * For french36: 6..10, 11=J, 12=Q, 13=K, 14=A
+   * For french52: 2..10, 11=J, 12=Q, 13=K, 14=A
+   */
+  rank: number;
+  deck: DeckKind;
+}
+
+export type GameType = 'briscola' | 'scopa' | 'tressette' | 'durak' | 'bisca';
+
+export interface GameVariants {
+  maxPlayers: 2 | 3 | 4;
+  briscolaBestOf?: 1 | 3;
+  scopaTargetScore?: 11 | 21;
+  tressetteTargetScore?: 21 | 31;
+  durakDeckSize?: 36 | 52;
+  biscaMaxCards?: number;
+  biscaPattern?: 'up-down' | 'up-only';
+}
+
+export interface PlayerMediaState {
+  audioEnabled: boolean;
+  videoEnabled: boolean;
+}
+
+export interface Player {
+  id: string;
+  nickname: string;
+  avatarColor: string;
+  avatarIcon: string;
+  seatIndex: number;
+  team?: 0 | 1;
+  connected: boolean;
+  isHost: boolean;
+  isBot?: boolean;
+  mediaState: PlayerMediaState;
+}
+
+export interface RoomSettings {
+  gameType: GameType;
+  variants: GameVariants;
+}
+
+export interface RoomPublicState {
+  code: string;
+  status: 'lobby' | 'playing';
+  hostId: string;
+  players: Player[];
+  settings: RoomSettings;
+  createdAt: number;
+}
+
+export interface GameEventEffect {
+  type:
+    | 'card_play'
+    | 'trick_win'
+    | 'scopa'
+    | 'bito'
+    | 'take'
+    | 'bid'
+    | 'round_over'
+    | 'game_over';
+  actorId?: string;
+  message?: string;
+  seq: number;
+}
+
+export interface TrickCard {
+  playerId: string;
+  card: Card;
+}
+
+export interface ScopaTeamBreakdown {
+  key: string;
+  label: string;
+  cardsCount: number;
+  denariCount: number;
+  hasSettebello: boolean;
+  primieraScore: number;
+  scopeCount: number;
+  pointsCards: number;
+  pointsDenari: number;
+  pointsSettebello: number;
+  pointsPrimiera: number;
+  pointsScope: number;
+  totalRoundPoints: number;
+  cumulativeScore: number;
+}
+
+export interface TressetteTeamBreakdown {
+  key: string;
+  label: string;
+  rawThirds: number;
+  roundPoints: number;
+  gotLastTrick: boolean;
+  cumulativeScore: number;
+}
+
+export interface BriscolaTeamBreakdown {
+  key: string;
+  label: string;
+  roundPoints: number;
+  setsWon: number;
+}
+
+export interface BiscaRoundResult {
+  round: number;
+  cards: number;
+  results: Record<string, { bid: number; tricks: number; delta: number; totalAfter: number }>;
+}
+
+export interface DurakBoutPair {
+  attack: Card;
+  defense: Card | null;
+}
+
+export interface GameSpecificView {
+  // Trick-taking games (Briscola, Tressette, Bisca)
+  tableCards?: TrickCard[];
+  lastTrick?: {
+    cards: TrickCard[];
+    winnerId: string;
+  };
+  capturedCounts?: Record<string, number>;
+
+  // Briscola
+  briscolaSetsWon?: Record<string, number>;
+  briscolaTargetSets?: number;
+  briscolaBreakdown?: BriscolaTeamBreakdown[];
+
+  // Scopa
+  scopaTableCards?: Card[];
+  scopaCounts?: Record<string, number>;
+  scopaTargetScore?: number;
+  lastScopaCapture?: {
+    playerId: string;
+    playedCard: Card;
+    capturedCards: Card[];
+    isScopa: boolean;
+  };
+  pendingCaptureChoices?: {
+    playedCard: Card;
+    options: Card[][];
+  };
+  scopaBreakdown?: ScopaTeamBreakdown[];
+
+  // Tressette
+  tressetteTargetScore?: number;
+  tressetteLastDrawn?: { playerId: string; card: Card }[];
+  tressetteBreakdown?: TressetteTeamBreakdown[];
+
+  // Durak
+  durak?: {
+    attackerId: string;
+    defenderId: string;
+    activeThrowerIds: string[];
+    passedThrowerIds: string[];
+    boutPairs: DurakBoutPair[];
+    defenderTaking: boolean;
+    canPassBito: boolean;
+    canTake: boolean;
+    defendableAttackIndices: Record<string, number[]>;
+    finishedPlayerIds: string[];
+    durakPlayerId: string | null;
+    discardCount: number;
+  };
+
+  // Bisca (Oh Hell)
+  bisca?: {
+    cardsThisRound: number;
+    roundIndex: number;
+    totalRounds: number;
+    dealerId: string;
+    bids: Record<string, number | null>;
+    tricksWon: Record<string, number>;
+    forbiddenBid: number | null;
+    roundHistory: BiscaRoundResult[];
+  };
+}
+
+export type GamePhase =
+  | 'playing'
+  | 'bidding'
+  | 'choosing_capture'
+  | 'trick_resolve'
+  | 'round_over'
+  | 'game_over';
+
+export interface GameClientView {
+  gameType: GameType;
+  phase: GamePhase;
+  currentTurnPlayerId: string | null;
+  deckCount: number;
+  trumpCard: Card | null;
+  trumpSuit: Suit | null;
+  myHand: Card[];
+  playableCardIds: string[];
+  handCounts: Record<string, number>;
+  scores: Record<string, number>;
+  isTeamGame: boolean;
+  roundNumber: number;
+  lastActionText: string;
+  lastEventEffect?: GameEventEffect;
+  winnerIds: string[];
+  winnerLabel?: string;
+  specific: GameSpecificView;
+}
+
+// Player Actions dispatched to GameEngine
+export type GameAction =
+  | { type: 'PLAY_CARD'; cardId: string; targetAttackIndex?: number }
+  | { type: 'CHOOSE_CAPTURE'; optionIndex: number }
+  | { type: 'DURAK_PASS' }
+  | { type: 'DURAK_TAKE' }
+  | { type: 'BISCA_BID'; bid: number }
+  | { type: 'NEXT_ROUND' };
+
+// WebRTC Signaling payloads
+export interface WebRTCSignalPayload {
+  roomCode: string;
+  targetPlayerId: string;
+  fromPlayerId?: string;
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
+}
+
+// Socket.io Client -> Server events
+export interface ClientToServerEvents {
+  'room:create': (
+    payload: {
+      playerId: string;
+      nickname: string;
+      avatarColor: string;
+      avatarIcon: string;
+    },
+    ack: (res: { ok: true; roomCode: string } | { ok: false; error: string }) => void
+  ) => void;
+  'room:join': (
+    payload: {
+      roomCode: string;
+      playerId: string;
+      nickname: string;
+      avatarColor: string;
+      avatarIcon: string;
+    },
+    ack: (res: { ok: true; room: RoomPublicState } | { ok: false; error: string }) => void
+  ) => void;
+  'room:leave': (payload: { roomCode: string; playerId: string }) => void;
+  'room:update-settings': (payload: { roomCode: string; settings: RoomSettings }) => void;
+  'room:add-bot': (payload: { roomCode: string }) => void;
+  'room:remove-bot': (payload: { roomCode: string; botId: string }) => void;
+  'room:media-state': (payload: { roomCode: string; mediaState: PlayerMediaState }) => void;
+  'game:start': (
+    payload: { roomCode: string },
+    ack?: (res: { ok: true } | { ok: false; error: string }) => void
+  ) => void;
+  'game:action': (
+    payload: { roomCode: string; action: GameAction },
+    ack?: (res: { ok: true } | { ok: false; error: string }) => void
+  ) => void;
+  'game:return-lobby': (payload: { roomCode: string }) => void;
+  'game:rematch': (payload: { roomCode: string }) => void;
+  'webrtc:offer': (payload: WebRTCSignalPayload) => void;
+  'webrtc:answer': (payload: WebRTCSignalPayload) => void;
+  'webrtc:ice-candidate': (payload: WebRTCSignalPayload) => void;
+}
+
+// Socket.io Server -> Client events
+export interface ServerToClientEvents {
+  'room:state': (room: RoomPublicState) => void;
+  'game:state': (view: GameClientView) => void;
+  'room:error': (payload: { message: string }) => void;
+  'webrtc:offer': (payload: WebRTCSignalPayload & { fromPlayerId: string }) => void;
+  'webrtc:answer': (payload: WebRTCSignalPayload & { fromPlayerId: string }) => void;
+  'webrtc:ice-candidate': (payload: WebRTCSignalPayload & { fromPlayerId: string }) => void;
+  'webrtc:peer-left': (payload: { playerId: string }) => void;
+}

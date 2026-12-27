@@ -1,0 +1,380 @@
+import {
+  BriscolaTeamBreakdown,
+  Card,
+  createDeck,
+  GameAction,
+  GameClientView,
+  GameVariants,
+  getCardFullNameIT,
+  Player,
+  shuffleDeck,
+  Suit,
+  TrickCard,
+} from '@bisca/shared';
+import { BaseGameEngine, EngineActionResult } from './BaseGameEngine';
+
+const BRISCOLA_POINTS: Record<number, number> = {
+  1: 11, // Asso
+  3: 10, // Tre
+  10: 4, // Re
+  9: 3, // Cavallo
+  8: 2, // Fante
+};
+
+// Higher value = stronger card within same suit
+const BRISCOLA_STRENGTH: Record<number, number> = {
+  1: 10, // Asso
+  3: 9,
+  10: 8, // Re
+  9: 7, // Cavallo
+  8: 6, // Fante
+  7: 5,
+  6: 4,
+  5: 3,
+  4: 2,
+  2: 1,
+};
+
+export class BriscolaEngine extends BaseGameEngine {
+  private deck: Card[] = [];
+  private hands: Map<string, Card[]> = new Map();
+  private captured: Map<string, Card[]> = new Map(); // keyed by scoreKey
+  private setsWon: Map<string, number> = new Map(); // keyed by scoreKey
+  private tableCards: TrickCard[] = [];
+  private lastTrick?: { cards: TrickCard[]; winnerId: string };
+  private trumpCard: Card | null = null;
+  private trumpSuit: Suit | null = null;
+  private currentTurnIndex = 0;
+  private startingPlayerIndex = 0;
+  private pendingTrickWinnerId: string | null = null;
+  private roundBreakdown: BriscolaTeamBreakdown[] = [];
+
+  constructor(players: Player[], variants: GameVariants) {
+    super('briscola', players, variants);
+  }
+
+  private get isTeamGame(): boolean {
+    return this.players.length === 4;
+  }
+
+  private get targetSets(): number {
+    return this.variants.briscolaBestOf === 3 ? 2 : 1;
+  }
+
+  private get scoreKeys(): string[] {
+    if (this.isTeamGame) return ['team-0', 'team-1'];
+    return this.players.map((p) => p.id);
+  }
+
+  public start(): void {
+    this.setsWon.clear();
+    for (const key of this.scoreKeys) {
+      this.setsWon.set(key, 0);
+    }
+    this.roundNumber = 1;
+    this.startingPlayerIndex = 0;
+    this.startRound();
+  }
+
+  private startRound(): void {
+    this.deck = shuffleDeck(createDeck('italian40'));
+    this.hands.clear();
+    this.captured.clear();
+    this.tableCards = [];
+    this.lastTrick = undefined;
+    this.pendingTrickWinnerId = null;
+    this.roundBreakdown = [];
+    this.winnerIds = [];
+    this.winnerLabel = undefined;
+
+    for (const key of this.scoreKeys) {
+      this.captured.set(key, []);
+    }
+
+    // Deal 3 cards each
+    for (const player of this.players) {
+      this.hands.set(player.id, this.deck.splice(0, 3));
+    }
+
+    // Reveal trump card and place it at the bottom of the deck (last card drawn)
+    const revealed = this.deck.shift()!;
+    this.trumpCard = revealed;
+    this.trumpSuit = revealed.suit;
+    this.deck.push(revealed);
+
+    this.currentTurnIndex = this.startingPlayerIndex % this.players.length;
+    this.phase = 'playing';
+    this.lastActionText = `Briscola: ${getCardFullNameIT(revealed)}. Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
+    this.emitEffect('card_play', undefined, this.lastActionText);
+  }
+
+  public handleAction(playerId: string, action: GameAction): EngineActionResult {
+    if (action.type === 'NEXT_ROUND') {
+      if (this.phase !== 'round_over') {
+        return { ok: false, error: 'Non è il momento di iniziare una nuova mano.' };
+      }
+      this.roundNumber += 1;
+      this.startingPlayerIndex = (this.startingPlayerIndex + 1) % this.players.length;
+      this.startRound();
+      return { ok: true };
+    }
+
+    if (action.type !== 'PLAY_CARD') {
+      return { ok: false, error: 'Azione non valida per Briscola.' };
+    }
+
+    if (this.phase !== 'playing') {
+      return { ok: false, error: 'Attendi la fine del turno.' };
+    }
+
+    const currentPlayer = this.players[this.currentTurnIndex];
+    if (currentPlayer.id !== playerId) {
+      return { ok: false, error: 'Non è il tuo turno.' };
+    }
+
+    const hand = this.hands.get(playerId) ?? [];
+    const card = this.removeCardFromHand(hand, action.cardId);
+    if (!card) {
+      return { ok: false, error: 'Carta non presente nella tua mano.' };
+    }
+
+    this.tableCards.push({ playerId, card });
+    this.lastActionText = `${currentPlayer.nickname} gioca ${getCardFullNameIT(card)}.`;
+    this.emitEffect('card_play', playerId);
+
+    // Check if trick is complete
+    if (this.tableCards.length === this.players.length) {
+      const winnerId = this.determineTrickWinner(this.tableCards);
+      this.pendingTrickWinnerId = winnerId;
+      this.phase = 'trick_resolve';
+      const pts = this.tableCards.reduce(
+        (sum, tc) => sum + (BRISCOLA_POINTS[tc.card.rank] ?? 0),
+        0
+      );
+      this.lastActionText = `${this.getPlayerName(winnerId)} prende la mano${pts > 0 ? ` (+${pts} pt)` : ''}!`;
+      return { ok: true, scheduleResolveMs: 1350 };
+    }
+
+    this.currentTurnIndex = (this.currentTurnIndex + 1) % this.players.length;
+    return { ok: true };
+  }
+
+  public resolvePendingTransition(): boolean {
+    if (this.phase !== 'trick_resolve' || !this.pendingTrickWinnerId) {
+      return false;
+    }
+
+    const winnerId = this.pendingTrickWinnerId;
+    const winnerIndex = this.players.findIndex((p) => p.id === winnerId);
+    const winnerScoreKey = this.getScoreKey(winnerId, this.isTeamGame);
+
+    // Move cards to winner's captured pile
+    const pile = this.captured.get(winnerScoreKey) ?? [];
+    for (const tc of this.tableCards) {
+      pile.push(tc.card);
+    }
+    this.captured.set(winnerScoreKey, pile);
+    this.lastTrick = {
+      cards: [...this.tableCards],
+      winnerId,
+    };
+    this.tableCards = [];
+    this.pendingTrickWinnerId = null;
+    this.emitEffect('trick_win', winnerId);
+
+    // Draw cards in order starting from trick winner
+    if (this.deck.length >= this.players.length) {
+      for (let offset = 0; offset < this.players.length; offset++) {
+        const idx = (winnerIndex + offset) % this.players.length;
+        const p = this.players[idx];
+        const drawn = this.deck.shift();
+        if (drawn) {
+          this.hands.get(p.id)?.push(drawn);
+        }
+      }
+    }
+
+    // Check if all hands are empty -> round over
+    const anyCardsLeft = this.players.some((p) => (this.hands.get(p.id)?.length ?? 0) > 0);
+    if (!anyCardsLeft) {
+      this.finishRound();
+      return true;
+    }
+
+    this.currentTurnIndex = winnerIndex;
+    this.phase = 'playing';
+    this.lastActionText = `Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
+    return true;
+  }
+
+  private determineTrickWinner(trick: TrickCard[]): string {
+    const leadSuit = trick[0].card.suit;
+    let best = trick[0];
+
+    for (let i = 1; i < trick.length; i++) {
+      const challenger = trick[i];
+      const bestIsTrump = best.card.suit === this.trumpSuit;
+      const chalIsTrump = challenger.card.suit === this.trumpSuit;
+
+      if (chalIsTrump && !bestIsTrump) {
+        best = challenger;
+      } else if (chalIsTrump === bestIsTrump && challenger.card.suit === best.card.suit) {
+        if (BRISCOLA_STRENGTH[challenger.card.rank] > BRISCOLA_STRENGTH[best.card.rank]) {
+          best = challenger;
+        }
+      } else if (!bestIsTrump && !chalIsTrump && challenger.card.suit === leadSuit && best.card.suit !== leadSuit) {
+        best = challenger;
+      }
+    }
+    return best.playerId;
+  }
+
+  private calculatePilePoints(cards: Card[]): number {
+    return cards.reduce((sum, c) => sum + (BRISCOLA_POINTS[c.rank] ?? 0), 0);
+  }
+
+  private finishRound(): void {
+    const pointsByKey: Record<string, number> = {};
+    for (const key of this.scoreKeys) {
+      pointsByKey[key] = this.calculatePilePoints(this.captured.get(key) ?? []);
+    }
+
+    const [k0, k1] = this.scoreKeys;
+    const p0 = pointsByKey[k0] ?? 0;
+    const p1 = pointsByKey[k1] ?? 0;
+
+    let roundWinnerKey: string | null = null;
+    if (p0 > p1) roundWinnerKey = k0;
+    else if (p1 > p0) roundWinnerKey = k1;
+
+    if (roundWinnerKey) {
+      this.setsWon.set(roundWinnerKey, (this.setsWon.get(roundWinnerKey) ?? 0) + 1);
+    }
+
+    this.roundBreakdown = this.scoreKeys.map((key, idx) => ({
+      key,
+      label: this.isTeamGame
+        ? this.getTeamLabel(idx as 0 | 1)
+        : this.getPlayerName(key),
+      roundPoints: pointsByKey[key] ?? 0,
+      setsWon: this.setsWon.get(key) ?? 0,
+    }));
+
+    const matchWinnerKey = this.scoreKeys.find(
+      (key) => (this.setsWon.get(key) ?? 0) >= this.targetSets
+    );
+
+    if (matchWinnerKey || (this.targetSets === 1 && !roundWinnerKey)) {
+      this.phase = 'game_over';
+      if (matchWinnerKey) {
+        if (this.isTeamGame) {
+          const teamIdx = matchWinnerKey === 'team-0' ? 0 : 1;
+          this.winnerIds = this.players.filter((p) => p.team === teamIdx).map((p) => p.id);
+          this.winnerLabel = this.getTeamLabel(teamIdx);
+        } else {
+          this.winnerIds = [matchWinnerKey];
+          this.winnerLabel = this.getPlayerName(matchWinnerKey);
+        }
+        this.lastActionText = `Partita finita! Vince ${this.winnerLabel}!`;
+      } else {
+        this.winnerIds = [];
+        this.winnerLabel = 'Pareggio 60-60!';
+        this.lastActionText = 'Pareggio perfetto 60 a 60!';
+      }
+      this.emitEffect('game_over', this.winnerIds[0], this.lastActionText);
+    } else {
+      this.phase = 'round_over';
+      this.lastActionText = roundWinnerKey
+        ? `Mano ${this.roundNumber} conclusa (${p0} - ${p1}).`
+        : `Mano ${this.roundNumber} in parità 60 - 60!`;
+      this.emitEffect('round_over', undefined, this.lastActionText);
+    }
+  }
+
+  public chooseBotAction(playerId: string): GameAction | null {
+    if (this.phase !== 'playing') return null;
+    const current = this.players[this.currentTurnIndex];
+    if (current.id !== playerId) return null;
+    const hand = this.hands.get(playerId) ?? [];
+    if (hand.length === 0) return null;
+
+    // Simple smart Briscola heuristic
+    if (this.tableCards.length > 0) {
+      const tablePoints = this.tableCards.reduce(
+        (s, tc) => s + (BRISCOLA_POINTS[tc.card.rank] ?? 0),
+        0
+      );
+      if (tablePoints >= 10) {
+        // Try to win the trick with lowest winning card
+        const winningCards = hand.filter((card) => {
+          const sim = [...this.tableCards, { playerId, card }];
+          return this.determineTrickWinner(sim) === playerId;
+        });
+        if (winningCards.length > 0) {
+          winningCards.sort(
+            (a, b) => (BRISCOLA_STRENGTH[a.rank] ?? 0) - (BRISCOLA_STRENGTH[b.rank] ?? 0)
+          );
+          return { type: 'PLAY_CARD', cardId: winningCards[0].id };
+        }
+      }
+    }
+
+    // Otherwise play lowest-point non-trump card if available
+    const sorted = [...hand].sort((a, b) => {
+      const aTrump = a.suit === this.trumpSuit ? 100 : 0;
+      const bTrump = b.suit === this.trumpSuit ? 100 : 0;
+      const aPts = BRISCOLA_POINTS[a.rank] ?? 0;
+      const bPts = BRISCOLA_POINTS[b.rank] ?? 0;
+      return aTrump + aPts - (bTrump + bPts);
+    });
+    return { type: 'PLAY_CARD', cardId: sorted[0].id };
+  }
+
+  public getClientView(playerId: string): GameClientView {
+    const myHand = this.hands.get(playerId) ?? [];
+    const currentPlayerId =
+      this.phase === 'playing' ? this.players[this.currentTurnIndex]?.id ?? null : null;
+
+    const handCounts: Record<string, number> = {};
+    for (const p of this.players) {
+      handCounts[p.id] = this.hands.get(p.id)?.length ?? 0;
+    }
+
+    const scores: Record<string, number> = {};
+    const capturedCounts: Record<string, number> = {};
+    const briscolaSetsWon: Record<string, number> = {};
+    for (const key of this.scoreKeys) {
+      const pile = this.captured.get(key) ?? [];
+      scores[key] = this.calculatePilePoints(pile);
+      capturedCounts[key] = pile.length;
+      briscolaSetsWon[key] = this.setsWon.get(key) ?? 0;
+    }
+
+    return {
+      gameType: 'briscola',
+      phase: this.phase,
+      currentTurnPlayerId: currentPlayerId,
+      deckCount: this.deck.length,
+      trumpCard: this.trumpCard,
+      trumpSuit: this.trumpSuit,
+      myHand: [...myHand],
+      playableCardIds: currentPlayerId === playerId ? myHand.map((c) => c.id) : [],
+      handCounts,
+      scores,
+      isTeamGame: this.isTeamGame,
+      roundNumber: this.roundNumber,
+      lastActionText: this.lastActionText,
+      lastEventEffect: this.lastEventEffect,
+      winnerIds: this.winnerIds,
+      winnerLabel: this.winnerLabel,
+      specific: {
+        tableCards: [...this.tableCards],
+        lastTrick: this.lastTrick,
+        capturedCounts,
+        briscolaSetsWon,
+        briscolaTargetSets: this.targetSets,
+        briscolaBreakdown: this.roundBreakdown.length > 0 ? this.roundBreakdown : undefined,
+      },
+    };
+  }
+}

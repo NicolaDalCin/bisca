@@ -1,0 +1,65 @@
+{
+  "expo": {
+    "name": "Bisca Online",
+    "slug": "bisca-online",
+    "scheme": "biscaonline",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#07140E",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.biscaonline.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Bisca Online usa la fotocamera per la videochiamata integrata al tavolo con gli amici.",
+        "NSMicrophoneUsageDescription": "Bisca Online usa il microfono per la chat vocale durante le partite."
+      }
+    },
+    "android": {
+      "package": "com.biscaonline.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#0B2A1C",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.VIBRATE"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Bisca Online usa il microfono per la chat vocale al tavolo."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#07140E",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200
+        }
+      ],
+      "@config-plugins/react-native-webrtc",
+      "expo-asset"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

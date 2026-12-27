@@ -1,0 +1,22 @@
+{
+  "name": "bisca-online",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bisca Online - Mobile React Native (Expo) + Node.js/Socket.io multiplayer Italian & Durak card games",
+  "workspaces": [
+    "shared",
+    "server"
+  ],
+  "scripts": {
+    "dev:server": "npm run dev --workspace=server",
+    "dev:mobile": "npm --prefix mobile run start",
+    "build:shared": "npm run build --workspace=shared",
+    "build:server": "npm run build --workspace=shared && npm run build --workspace=server",
+    "test": "npm run test --workspace=server",
+    "start:server": "npm run start --workspace=server",
+    "sync:shared": "cp -r shared/src/* mobile/packages/shared/src/"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
