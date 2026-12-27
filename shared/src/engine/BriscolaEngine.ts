@@ -239,11 +239,7 @@ export class BriscolaEngine extends BaseGameEngine {
       const winnerId = this.determineTrickWinner(this.tableCards);
       this.pendingTrickWinnerId = winnerId;
       this.phase = 'trick_resolve';
-      const pts = this.tableCards.reduce(
-        (sum, tc) => sum + (BRISCOLA_POINTS[tc.card.rank] ?? 0),
-        0
-      );
-      this.lastActionText = `${this.getPlayerName(winnerId)} prende la mano${pts > 0 ? ` (+${pts} pt)` : ''}!`;
+      this.lastActionText = `${this.getPlayerName(winnerId)} prende la mano!`;
       return { ok: true, scheduleResolveMs: 1300 };
     }
 

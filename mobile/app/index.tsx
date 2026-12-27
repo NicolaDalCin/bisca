@@ -17,9 +17,14 @@ import {
   BiscaAssoDenariRule,
   BOT_DIFFICULTY_LABELS,
   BotDifficulty,
+  Card,
+  FrenchSuit,
   GameType,
+  ItalianSuit,
 } from '@bisca/shared';
+import { PlayingCard } from '../src/components/cards/PlayingCard';
 import { SuitSymbol } from '../src/components/cards/SuitSymbols';
+import { FeltBackground } from '../src/components/table/FeltBackground';
 import { GAME_LIST, GAMES_META } from '../src/lib/gameRules';
 import {
   generateRoomCode,
@@ -32,6 +37,26 @@ import { useResponsiveLayout } from '../src/theme/useResponsiveLayout';
 
 const DIFFICULTIES: BotDifficulty[] = ['easy', 'medium', 'expert'];
 
+const GAME_ICON_SUIT: Record<GameType, ItalianSuit | FrenchSuit> = {
+  briscola: 'spade',
+  scopa: 'denari',
+  tressette: 'coppe',
+  bisca: 'bastoni',
+  durak: 'spades',
+};
+
+const TREVISANE_SHOWCASE: Card[] = [
+  { id: 'show-1', suit: 'spade', rank: 3, deck: 'italian40' },
+  { id: 'show-2', suit: 'denari', rank: 1, deck: 'italian40' },
+  { id: 'show-3', suit: 'coppe', rank: 10, deck: 'italian40' },
+];
+
+const FRENCH_SHOWCASE: Card[] = [
+  { id: 'fshow-1', suit: 'diamonds', rank: 10, deck: 'french36' },
+  { id: 'fshow-2', suit: 'spades', rank: 14, deck: 'french36' },
+  { id: 'fshow-3', suit: 'hearts', rank: 13, deck: 'french36' },
+];
+
 function getDiffAccent(diff: BotDifficulty): string {
   if (diff === 'expert') return COLORS.botExpert;
   if (diff === 'easy') return COLORS.botEasy;
@@ -40,7 +65,7 @@ function getDiffAccent(diff: BotDifficulty): string {
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { isLandscape } = useResponsiveLayout();
+  const { isLandscape, isShortHeight } = useResponsiveLayout();
   const [profile, setProfile] = useState<LocalPlayerProfile | null>(null);
   const [nickname, setNickname] = useState('');
   const [avatarColor, setAvatarColor] = useState(AVATAR_COLORS[0]);
@@ -53,7 +78,8 @@ export default function HomeScreen() {
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('medium');
   const [assoRule, setAssoRule] = useState<BiscaAssoDenariRule>('highest');
 
-  // P2P Friends Join
+  // P2P Join Modal
+  const [joinModalOpen, setJoinModalOpen] = useState(false);
   const [joinCode, setJoinCode] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -68,6 +94,8 @@ export default function HomeScreen() {
   }, []);
 
   const activeMeta = GAMES_META[selectedGame];
+  const showcaseCards = selectedGame === 'durak' ? FRENCH_SHOWCASE : TREVISANE_SHOWCASE;
+  const showcaseDeckStyle = selectedGame === 'durak' ? 'francesi' : 'trevigiane';
 
   const handleSelectGame = (g: GameType) => {
     setSelectedGame(g);
@@ -139,6 +167,7 @@ export default function HomeScreen() {
       return;
     }
     setError(null);
+    setJoinModalOpen(false);
     await ensureProfileSaved();
     router.push({
       pathname: '/room/[code]',
@@ -154,17 +183,57 @@ export default function HomeScreen() {
     setProfileModalOpen(false);
   };
 
-  const quickPlayCard = (
-    <View style={styles.card}>
-      <View style={styles.cardHeaderRow}>
-        <Text style={styles.cardTitle}>Partita Rapida (Offline)</Text>
-        <View style={styles.offlineBadge}>
-          <Ionicons name="flash-outline" size={12} color={COLORS.gold} />
-          <Text style={styles.offlineBadgeText}>Bot locali</Text>
+  const heroBanner = (
+    <View style={[styles.heroCard, isShortHeight && styles.heroCardCompact]}>
+      <FeltBackground />
+      <View style={styles.heroContent}>
+        <View style={styles.heroFan}>
+          <View style={{ transform: [{ rotate: '-13deg' }, { translateY: 6 }], marginRight: -18 }}>
+            <PlayingCard
+              card={showcaseCards[0]}
+              deckStyle={showcaseDeckStyle}
+              size={isShortHeight ? 'xs' : 'sm'}
+            />
+          </View>
+          <View style={{ zIndex: 3, transform: [{ translateY: -4 }] }}>
+            <PlayingCard
+              card={showcaseCards[1]}
+              deckStyle={showcaseDeckStyle}
+              size={isShortHeight ? 'xs' : 'sm'}
+              specialBadge={
+                selectedGame === 'bisca'
+                  ? assoRule === 'highest'
+                    ? 'asso-high'
+                    : 'asso-low'
+                  : null
+              }
+            />
+          </View>
+          <View style={{ transform: [{ rotate: '13deg' }, { translateY: 6 }], marginLeft: -18 }}>
+            <PlayingCard
+              card={showcaseCards[2]}
+              deckStyle={showcaseDeckStyle}
+              size={isShortHeight ? 'xs' : 'sm'}
+            />
+          </View>
+        </View>
+
+        <View style={styles.heroTextCol}>
+          <Text style={styles.heroEyebrow}>
+            {selectedGame === 'durak' ? 'MAZZO FRANCESE' : 'CARTE TREVISANE'}
+          </Text>
+          <Text style={styles.heroTitle}>{activeMeta.title}</Text>
+          <Text style={styles.heroSubtitle} numberOfLines={2}>
+            {activeMeta.subtitle}
+          </Text>
         </View>
       </View>
+    </View>
+  );
 
-      {/* Horizontal game picker */}
+  const controlsSection = (
+    <View style={styles.controlsStack}>
+      {/* Horizontal visual game tiles */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -176,39 +245,38 @@ export default function HomeScreen() {
             <Pressable
               key={g.id}
               onPress={() => handleSelectGame(g.id)}
-              style={[styles.gameTab, active && styles.gameTabActive]}
+              style={[styles.gameTile, active && styles.gameTileActive]}
             >
-              <Text style={[styles.gameTabTitle, active && { color: COLORS.gold }]}>
+              <View style={[styles.gameTileIcon, active && styles.gameTileIconActive]}>
+                <SuitSymbol suit={GAME_ICON_SUIT[g.id]} size={18} />
+              </View>
+              <Text style={[styles.gameTileTitle, active && { color: COLORS.goldBright }]}>
                 {g.shortTitle}
               </Text>
-              <Text style={styles.gameTabSub}>{g.playersLabel}</Text>
+              <Text style={styles.gameTileMeta}>{g.playersLabel}</Text>
             </Pressable>
           );
         })}
       </ScrollView>
 
-      <Text style={styles.gameDescription}>{activeMeta.subtitle}</Text>
-
-      {/* Table size */}
-      <View style={styles.selectorRow}>
-        <Text style={styles.selectorLabel}>Tavolo</Text>
-        <View style={styles.segmentGroup}>
+      {/* Clean un-nested settings rows */}
+      <View style={styles.settingBlock}>
+        <Text style={styles.settingLabel}>Giocatori al tavolo</Text>
+        <View style={styles.pillRow}>
           {activeMeta.allowedCounts.map((count) => {
             const active = maxPlayers === count;
             return (
               <Pressable
                 key={count}
                 onPress={() => setMaxPlayers(count)}
-                style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+                style={[styles.choicePill, active && styles.choicePillActive]}
               >
-                <Text
-                  style={[styles.segmentBtnText, active && { color: COLORS.gold }]}
-                >
+                <Text style={[styles.choicePillText, active && styles.choicePillTextActive]}>
                   {count}{' '}
                   {count === 4 &&
                   ['briscola', 'scopa', 'tressette'].includes(selectedGame)
-                    ? '(2v2)'
-                    : 'g.'}
+                    ? '(2 vs 2)'
+                    : 'giocatori'}
                 </Text>
               </Pressable>
             );
@@ -216,10 +284,9 @@ export default function HomeScreen() {
         </View>
       </View>
 
-      {/* Bot Difficulty */}
-      <View style={styles.selectorRow}>
-        <Text style={styles.selectorLabel}>Livello Bot</Text>
-        <View style={styles.segmentGroup}>
+      <View style={styles.settingBlock}>
+        <Text style={styles.settingLabel}>Difficoltà Bot</Text>
+        <View style={styles.pillRow}>
           {DIFFICULTIES.map((diff) => {
             const active = botDifficulty === diff;
             const accent = getDiffAccent(diff);
@@ -228,11 +295,11 @@ export default function HomeScreen() {
                 key={diff}
                 onPress={() => setBotDifficulty(diff)}
                 style={[
-                  styles.segmentBtn,
-                  active && { backgroundColor: `${accent}22`, borderColor: accent },
+                  styles.choicePill,
+                  active && { backgroundColor: `${accent}20`, borderColor: accent },
                 ]}
               >
-                <Text style={[styles.segmentBtnText, active && { color: accent }]}>
+                <Text style={[styles.choicePillText, active && { color: accent }]}>
                   {BOT_DIFFICULTY_LABELS[diff].label}
                 </Text>
               </Pressable>
@@ -241,163 +308,159 @@ export default function HomeScreen() {
         </View>
       </View>
 
-      {/* Bisca Trevigiana Asso di Denari rule */}
       {selectedGame === 'bisca' && (
-        <View style={styles.selectorRow}>
-          <Text style={styles.selectorLabel}>Asso di Denari (Ori)</Text>
-          <View style={styles.segmentGroup}>
+        <View style={styles.settingBlock}>
+          <Text style={styles.settingLabel}>Asso di Denari (Ori)</Text>
+          <View style={styles.pillRow}>
             <Pressable
               onPress={() => setAssoRule('highest')}
               style={[
-                styles.segmentBtn,
-                assoRule === 'highest' && styles.segmentBtnActive,
+                styles.choicePill,
+                assoRule === 'highest' && styles.choicePillActive,
               ]}
             >
               <Text
                 style={[
-                  styles.segmentBtnText,
-                  assoRule === 'highest' && { color: COLORS.gold },
+                  styles.choicePillText,
+                  assoRule === 'highest' && styles.choicePillTextActive,
                 ]}
               >
-                Più alta (batte tutto)
+                Più alta · Batte tutto
               </Text>
             </Pressable>
             <Pressable
               onPress={() => setAssoRule('lowest')}
               style={[
-                styles.segmentBtn,
-                assoRule === 'lowest' && styles.segmentBtnDanger,
+                styles.choicePill,
+                assoRule === 'lowest' && styles.choicePillDanger,
               ]}
             >
               <Text
                 style={[
-                  styles.segmentBtnText,
+                  styles.choicePillText,
                   assoRule === 'lowest' && { color: '#FCA5A5' },
                 ]}
               >
-                Più bassa (perde)
+                Più bassa · Perde
               </Text>
             </Pressable>
           </View>
         </View>
       )}
 
-      <Pressable onPress={handleQuickPlayBots} style={styles.primaryBtn}>
-        <Ionicons name="play" size={18} color="#1A1405" />
-        <Text style={styles.primaryBtnText}>
+      {/* Primary Offline CTA */}
+      <Pressable onPress={handleQuickPlayBots} style={styles.primaryCta}>
+        <Ionicons name="play" size={19} color="#1A1405" />
+        <Text style={styles.primaryCtaText}>
           Gioca Subito · {activeMeta.shortTitle}
         </Text>
       </Pressable>
-    </View>
-  );
 
-  const friendsP2PCard = (
-    <View style={styles.card}>
-      <View style={styles.cardHeaderRow}>
-        <Text style={styles.cardTitle}>Tavolo con Amici (P2P)</Text>
-        <View style={styles.p2pBadge}>
-          <Ionicons name="phone-portrait-outline" size={12} color={COLORS.success} />
-          <Text style={styles.p2pBadgeText}>Senza server</Text>
-        </View>
-      </View>
+      {/* Clean 2-button P2P Friends Row */}
+      <View style={styles.p2pRow}>
+        <Pressable onPress={handleCreateP2PRoom} style={styles.p2pBtn}>
+          <Ionicons name="people-outline" size={17} color={COLORS.gold} />
+          <Text style={styles.p2pBtnText}>Crea Tavolo P2P</Text>
+        </Pressable>
 
-      <Text style={styles.cardHint}>
-        Un telefono fa da Host e gestisce il tavolo (anche mescolando amici e bot con difficoltà diverse). Gli altri entrano inserendo il codice stanza.
-      </Text>
-
-      <Pressable onPress={handleCreateP2PRoom} style={styles.secondaryCtaBtn}>
-        <Ionicons name="add-circle-outline" size={19} color={COLORS.gold} />
-        <Text style={styles.secondaryCtaText}>Crea Stanza P2P (Host)</Text>
-      </Pressable>
-
-      <View style={styles.dividerRow}>
-        <View style={styles.dividerLine} />
-        <Text style={styles.dividerText}>oppure entra da un amico</Text>
-        <View style={styles.dividerLine} />
-      </View>
-
-      <View style={styles.joinRow}>
-        <TextInput
-          value={joinCode}
-          onChangeText={(t) => {
-            setJoinCode(t.toUpperCase());
-            if (error) setError(null);
+        <Pressable
+          onPress={() => {
+            setError(null);
+            setJoinModalOpen(true);
           }}
-          placeholder="CODICE (es. K7M4P)"
-          placeholderTextColor={COLORS.textMuted}
-          autoCapitalize="characters"
-          maxLength={6}
-          style={styles.codeInput}
-        />
-        <Pressable onPress={handleJoinP2PRoom} style={styles.joinBtn}>
-          <Text style={styles.joinBtnText}>Entra</Text>
-          <Ionicons name="arrow-forward" size={15} color={COLORS.gold} />
+          style={styles.p2pBtn}
+        >
+          <Ionicons name="key-outline" size={17} color={COLORS.gold} />
+          <Text style={styles.p2pBtnText}>Entra con Codice</Text>
         </Pressable>
       </View>
-
-      {error && (
-        <View style={styles.errorBox}>
-          <Ionicons name="alert-circle-outline" size={16} color={COLORS.danger} />
-          <Text style={styles.errorText}>{error}</Text>
-        </View>
-      )}
     </View>
   );
 
   return (
     <SafeAreaView style={styles.safe}>
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      <ScrollView
+        contentContainerStyle={styles.container}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        <ScrollView
-          contentContainerStyle={styles.container}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Header Brand + Profile Pill */}
-          <View style={styles.headerRow}>
-            <View style={styles.brandRow}>
-              <View style={styles.brandEmblem}>
-                <SuitSymbol suit="denari" size={28} />
-              </View>
-              <View>
-                <Text style={styles.brandTitle}>Bisca Online</Text>
-                <Text style={styles.brandSubtitle}>
-                  Carte Trevigiane · Durak · P2P
-                </Text>
-              </View>
-            </View>
-
-            <Pressable
-              onPress={() => setProfileModalOpen(true)}
-              style={styles.profilePill}
-              accessibilityLabel="Modifica profilo"
-            >
-              <View
-                style={[styles.profileDot, { backgroundColor: avatarColor }]}
-              >
-                <Text style={styles.profileDotIcon}>{avatarIcon}</Text>
-              </View>
-              <Text style={styles.profilePillName} numberOfLines={1}>
-                {nickname.trim() || 'Profilo'}
-              </Text>
-            </Pressable>
+        {/* Minimal Brand Header + Profile Pill */}
+        <View style={styles.headerRow}>
+          <View>
+            <Text style={styles.brandTitle}>Bisca Online</Text>
+            <Text style={styles.brandCaption}>Tavolo di carte · Offline & P2P</Text>
           </View>
 
-          {isLandscape ? (
-            <View style={styles.landscapeGrid}>
-              <View style={{ flex: 1.15 }}>{quickPlayCard}</View>
-              <View style={{ flex: 0.85 }}>{friendsP2PCard}</View>
+          <Pressable
+            onPress={() => setProfileModalOpen(true)}
+            style={styles.profilePill}
+            accessibilityLabel="Modifica profilo"
+          >
+            <View style={[styles.profileDot, { backgroundColor: avatarColor }]}>
+              <Text style={styles.profileDotIcon}>{avatarIcon}</Text>
             </View>
-          ) : (
-            <View style={styles.portraitStack}>
-              {quickPlayCard}
-              {friendsP2PCard}
+            <Text style={styles.profilePillName} numberOfLines={1}>
+              {nickname.trim() || 'Profilo'}
+            </Text>
+            <Ionicons name="chevron-down" size={13} color={COLORS.textMuted} />
+          </Pressable>
+        </View>
+
+        {isLandscape ? (
+          <View style={styles.landscapeGrid}>
+            <View style={{ flex: 0.9 }}>{heroBanner}</View>
+            <View style={{ flex: 1.1 }}>{controlsSection}</View>
+          </View>
+        ) : (
+          <View style={styles.portraitStack}>
+            {heroBanner}
+            {controlsSection}
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Join P2P Room Modal */}
+      <Modal
+        visible={joinModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setJoinModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.modalTitle}>Entra al Tavolo P2P</Text>
+              <Pressable onPress={() => setJoinModalOpen(false)} hitSlop={10}>
+                <Ionicons name="close" size={21} color={COLORS.textMuted} />
+              </Pressable>
             </View>
-          )}
-        </ScrollView>
-      </KeyboardAvoidingView>
+            <Text style={styles.modalSub}>
+              Inserisci il codice a 5 lettere creato dal telefono dell’Host (nessun server richiesto).
+            </Text>
+            <TextInput
+              value={joinCode}
+              onChangeText={(t) => {
+                setJoinCode(t.toUpperCase());
+                if (error) setError(null);
+              }}
+              placeholder="ES. K7M4P"
+              placeholderTextColor={COLORS.textMuted}
+              autoCapitalize="characters"
+              autoFocus
+              maxLength={6}
+              style={styles.codeInputLarge}
+            />
+            {error && <Text style={styles.errorText}>{error}</Text>}
+            <Pressable style={styles.primaryCta} onPress={handleJoinP2PRoom}>
+              <Text style={styles.primaryCtaText}>Connettiti al Tavolo</Text>
+              <Ionicons name="arrow-forward" size={17} color="#1A1405" />
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Profile Modal */}
       <Modal
@@ -408,11 +471,15 @@ export default function HomeScreen() {
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Il tuo Profilo al Tavolo</Text>
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.modalTitle}>Il tuo Profilo</Text>
+              <Pressable onPress={() => setProfileModalOpen(false)} hitSlop={10}>
+                <Ionicons name="close" size={21} color={COLORS.textMuted} />
+              </Pressable>
+            </View>
+
             <View style={styles.modalProfileRow}>
-              <View
-                style={[styles.avatarPreview, { backgroundColor: avatarColor }]}
-              >
+              <View style={[styles.avatarPreview, { backgroundColor: avatarColor }]}>
                 <Text style={styles.avatarPreviewIcon}>{avatarIcon}</Text>
               </View>
               <TextInput
@@ -462,8 +529,8 @@ export default function HomeScreen() {
               ))}
             </View>
 
-            <Pressable style={styles.primaryBtn} onPress={handleSaveProfileModal}>
-              <Text style={styles.primaryBtnText}>Salva Profilo</Text>
+            <Pressable style={styles.primaryCta} onPress={handleSaveProfileModal}>
+              <Text style={styles.primaryCtaText}>Salva Profilo</Text>
             </Pressable>
           </View>
         </View>
@@ -475,12 +542,13 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: COLORS.bgOuter,
+    backgroundColor: '#06140E',
   },
   container: {
-    padding: 16,
-    paddingBottom: 36,
-    gap: 14,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 34,
+    gap: 18,
   },
   headerRow: {
     flexDirection: 'row',
@@ -488,43 +556,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-  },
-  brandEmblem: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
-    backgroundColor: COLORS.feltMid,
-    borderWidth: 1.5,
-    borderColor: COLORS.borderStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   brandTitle: {
     color: COLORS.textPrimary,
-    fontSize: 23,
+    fontSize: 26,
     fontWeight: '900',
-    letterSpacing: -0.4,
+    letterSpacing: -0.6,
   },
-  brandSubtitle: {
-    color: COLORS.gold,
-    fontSize: 11.5,
-    fontWeight: '700',
+  brandCaption: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 1,
   },
   profilePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingLeft: 5,
+    paddingRight: 11,
+    paddingVertical: 5,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.bgCard,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    maxWidth: 145,
+    borderColor: 'rgba(255, 255, 255, 0.10)',
+    maxWidth: 155,
   },
   profileDot: {
     width: 28,
@@ -545,247 +600,225 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   portraitStack: {
-    gap: 14,
+    gap: 18,
   },
   landscapeGrid: {
     flexDirection: 'row',
-    gap: 14,
+    gap: 18,
     alignItems: 'flex-start',
   },
-  card: {
-    backgroundColor: COLORS.bgSurface,
-    borderRadius: RADIUS.xl,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    padding: 15,
-    gap: 12,
+  heroCard: {
+    borderRadius: RADIUS.xxl,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: 'rgba(227, 182, 91, 0.34)',
+    paddingHorizontal: 18,
+    paddingVertical: 18,
   },
-  cardHeaderRow: {
+  heroCardCompact: {
+    paddingVertical: 12,
+  },
+  heroContent: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 8,
+    gap: 16,
   },
-  cardTitle: {
+  heroFan: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+  },
+  heroTextCol: {
+    flex: 1,
+    gap: 4,
+  },
+  heroEyebrow: {
+    color: COLORS.goldBright,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.4,
+  },
+  heroTitle: {
     color: COLORS.textPrimary,
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: -0.3,
   },
-  offlineBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: RADIUS.full,
-    backgroundColor: COLORS.goldSoft,
+  heroSubtitle: {
+    color: 'rgba(244, 247, 244, 0.78)',
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontWeight: '500',
   },
-  offlineBadgeText: {
-    color: COLORS.gold,
-    fontSize: 10.5,
-    fontWeight: '800',
-  },
-  p2pBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: RADIUS.full,
-    backgroundColor: COLORS.successSoft,
-  },
-  p2pBadgeText: {
-    color: COLORS.success,
-    fontSize: 10.5,
-    fontWeight: '800',
+  controlsStack: {
+    gap: 16,
   },
   gameStrip: {
-    gap: 8,
+    gap: 9,
     paddingVertical: 2,
   },
-  gameTab: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.bgCard,
+  gameTile: {
+    width: 96,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    borderRadius: RADIUS.xl,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    minWidth: 92,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
     alignItems: 'center',
+    gap: 4,
   },
-  gameTabActive: {
-    backgroundColor: COLORS.feltMid,
+  gameTileActive: {
+    backgroundColor: 'rgba(19, 68, 46, 0.90)',
     borderColor: COLORS.gold,
   },
-  gameTabTitle: {
+  gameTileIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(253, 248, 236, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  gameTileIconActive: {
+    backgroundColor: '#FFF9EC',
+  },
+  gameTileTitle: {
     color: COLORS.textPrimary,
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: '800',
   },
-  gameTabSub: {
+  gameTileMeta: {
     color: COLORS.textMuted,
     fontSize: 10,
-    fontWeight: '600',
-    marginTop: 1,
-  },
-  gameDescription: {
-    color: COLORS.textSecondary,
-    fontSize: 12.5,
-  },
-  selectorRow: {
-    gap: 6,
-  },
-  selectorLabel: {
-    color: COLORS.textSecondary,
-    fontSize: 11.5,
     fontWeight: '700',
   },
-  segmentGroup: {
-    flexDirection: 'row',
+  settingBlock: {
     gap: 7,
   },
-  segmentBtn: {
+  settingLabel: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  pillRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  choicePill: {
     flex: 1,
-    paddingVertical: 9,
-    paddingHorizontal: 6,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.bgCard,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    borderRadius: RADIUS.lg,
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
+    borderColor: 'rgba(255, 255, 255, 0.09)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  segmentBtnActive: {
-    backgroundColor: COLORS.goldSoft,
+  choicePillActive: {
+    backgroundColor: 'rgba(227, 182, 91, 0.16)',
     borderColor: COLORS.gold,
   },
-  segmentBtnDanger: {
-    backgroundColor: COLORS.dangerSoft,
+  choicePillDanger: {
+    backgroundColor: 'rgba(224, 85, 85, 0.16)',
     borderColor: COLORS.danger,
   },
-  segmentBtnText: {
+  choicePillText: {
     color: COLORS.textSecondary,
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '800',
     textAlign: 'center',
   },
-  primaryBtn: {
+  choicePillTextActive: {
+    color: COLORS.goldBright,
+  },
+  primaryCta: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     backgroundColor: COLORS.gold,
-    paddingVertical: 14,
-    borderRadius: RADIUS.lg,
-    marginTop: 2,
+    paddingVertical: 15,
+    borderRadius: RADIUS.xl,
+    marginTop: 4,
   },
-  primaryBtnText: {
+  primaryCtaText: {
     color: '#1A1405',
-    fontSize: 15.5,
+    fontSize: 16,
     fontWeight: '900',
   },
-  cardHint: {
-    color: COLORS.textSecondary,
-    fontSize: 12.5,
-    lineHeight: 18,
+  p2pRow: {
+    flexDirection: 'row',
+    gap: 10,
   },
-  secondaryCtaBtn: {
+  p2pBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    backgroundColor: COLORS.feltMid,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    paddingVertical: 13,
-    borderRadius: RADIUS.lg,
-  },
-  secondaryCtaText: {
-    color: COLORS.gold,
-    fontSize: 14.5,
-    fontWeight: '800',
-  },
-  dividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: COLORS.borderSubtle,
-  },
-  dividerText: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  joinRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  codeInput: {
-    flex: 1,
-    backgroundColor: COLORS.bgCard,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    color: COLORS.textPrimary,
-    fontSize: 14.5,
-    fontWeight: '800',
-    letterSpacing: 2.5,
-  },
-  joinBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 18,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.bgElevated,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-  },
-  joinBtnText: {
-    color: COLORS.gold,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 7,
-    backgroundColor: COLORS.dangerSoft,
-    borderRadius: RADIUS.md,
+    paddingVertical: 13,
+    borderRadius: RADIUS.xl,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderWidth: 1,
-    borderColor: 'rgba(224, 85, 85, 0.35)',
-    padding: 10,
+    borderColor: 'rgba(227, 182, 91, 0.28)',
   },
-  errorText: {
-    flex: 1,
-    color: '#FCA5A5',
-    fontSize: 12,
-    fontWeight: '600',
+  p2pBtnText: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    fontWeight: '800',
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(4, 12, 8, 0.84)',
+    backgroundColor: 'rgba(3, 12, 8, 0.84)',
     justifyContent: 'center',
     padding: 20,
   },
   modalCard: {
-    backgroundColor: COLORS.bgCard,
-    borderRadius: RADIUS.xl,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    padding: 18,
-    gap: 13,
+    backgroundColor: '#0C2118',
+    borderRadius: RADIUS.xxl,
+    borderWidth: 1.2,
+    borderColor: 'rgba(227, 182, 91, 0.42)',
+    padding: 20,
+    gap: 14,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   modalTitle: {
-    color: COLORS.gold,
-    fontSize: 17,
-    fontWeight: '800',
+    color: COLORS.goldBright,
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  modalSub: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  codeInputLarge: {
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1.2,
+    borderColor: 'rgba(227, 182, 91, 0.35)',
+    borderRadius: RADIUS.lg,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    color: COLORS.goldBright,
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: 6,
+    textAlign: 'center',
+  },
+  errorText: {
+    color: '#FCA5A5',
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   modalProfileRow: {
     flexDirection: 'row',
@@ -798,8 +831,6 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: COLORS.gold,
   },
   avatarPreviewIcon: {
     color: '#FFF',
@@ -808,9 +839,9 @@ const styles = StyleSheet.create({
   },
   modalInput: {
     flex: 1,
-    backgroundColor: COLORS.bgSurface,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     borderRadius: RADIUS.md,
     paddingHorizontal: 13,
     paddingVertical: 11,
@@ -831,18 +862,18 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   swatchSelected: {
-    borderColor: '#FFF',
+    borderColor: COLORS.goldBright,
     transform: [{ scale: 1.12 }],
   },
   iconChip: {
-    flex: 1,
+    width: 34,
     height: 34,
-    borderRadius: RADIUS.sm,
-    backgroundColor: COLORS.bgSurface,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.10)',
   },
   iconChipSelected: {
     borderColor: COLORS.gold,
@@ -851,6 +882,6 @@ const styles = StyleSheet.create({
   iconChipText: {
     color: COLORS.textSecondary,
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '800',
   },
 });

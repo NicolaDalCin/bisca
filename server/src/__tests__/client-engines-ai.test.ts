@@ -113,7 +113,7 @@ describe('Bisca Trevigiana — Asso di Denari Rule', () => {
               ? [
                   { id: 'denari-1', suit: 'denari', rank: 1, deck: 'italian40' },
                   { id: 'denari-5', suit: 'denari', rank: 5, deck: 'italian40' },
-                  { id: 'bastoni-2', suit: 'bastoni', rank: 2, deck: 'italian40' },
+                  { id: 'bastoni-10', suit: 'bastoni', rank: 10, deck: 'italian40' },
                 ]
               : [
                   { id: 'denari-1', suit: 'denari', rank: 1, deck: 'italian40' },

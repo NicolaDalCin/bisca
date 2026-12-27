@@ -19,10 +19,10 @@ interface PlayerSeatProps {
   isThinking?: boolean;
   roleBadge?: string | null;
   cardCount?: number;
-  scoreText?: string;
-  bidText?: string;
+  /** Public non-point status only (e.g., Bisca "Prese 1/2" or Durak "Salvo"). Never show live points. */
+  statusText?: string;
   videoStream?: any | null;
-  compact?: boolean;
+  layout?: 'horizontal' | 'vertical';
 }
 
 function getBotBadgeColor(diff?: BotDifficulty): string {
@@ -38,22 +38,23 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
   isThinking = false,
   roleBadge,
   cardCount,
-  scoreText,
-  bidText,
+  statusText,
   videoStream,
-  compact = false,
+  layout = 'horizontal',
 }) => {
   const showVideo = Boolean(NativeRTCView && videoStream && player.mediaState.videoEnabled);
-  const avatarSize = compact ? 42 : 52;
+  const isVertical = layout === 'vertical';
+  const avatarSize = isVertical ? 44 : 40;
   const speakingActive = player.mediaState.audioEnabled && player.connected;
+  const botDiff = player.isBot ? player.botDifficulty ?? 'medium' : undefined;
 
   const pulse = useSharedValue(1);
   useEffect(() => {
     if (isThinking) {
       pulse.value = withRepeat(
         withSequence(
-          withTiming(0.35, { duration: 480 }),
-          withTiming(1, { duration: 480 })
+          withTiming(0.35, { duration: 460 }),
+          withTiming(1, { duration: 460 })
         ),
         -1,
         false
@@ -67,78 +68,139 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
     opacity: pulse.value,
   }));
 
-  const botDiff = player.isBot ? player.botDifficulty ?? 'medium' : undefined;
+  const avatarNode = (
+    <View
+      style={[
+        styles.avatarFrame,
+        {
+          width: avatarSize,
+          height: avatarSize,
+          borderRadius: showVideo ? 12 : avatarSize / 2,
+          borderColor: isCurrentTurn
+            ? COLORS.goldBright
+            : speakingActive
+              ? COLORS.success
+              : 'rgba(255,255,255,0.22)',
+          borderWidth: isCurrentTurn || speakingActive ? 2.4 : 1.2,
+          backgroundColor: player.avatarColor || COLORS.bgElevated,
+        },
+      ]}
+    >
+      {showVideo && NativeRTCView ? (
+        <NativeRTCView
+          streamURL={videoStream.toURL()}
+          style={styles.rtcVideo}
+          objectFit="cover"
+          mirror={isMe}
+        />
+      ) : (
+        <Text style={[styles.avatarIcon, isVertical && { fontSize: 18 }]}>
+          {player.avatarIcon || player.nickname[0]?.toUpperCase() || '?'}
+        </Text>
+      )}
+
+      {!player.isBot ? (
+        <View
+          style={[
+            styles.cornerBadge,
+            {
+              backgroundColor: player.mediaState.audioEnabled
+                ? COLORS.success
+                : 'rgba(6, 17, 12, 0.88)',
+            },
+          ]}
+        >
+          <Ionicons
+            name={player.mediaState.audioEnabled ? 'mic' : 'mic-off'}
+            size={9}
+            color={player.mediaState.audioEnabled ? '#042214' : COLORS.textMuted}
+          />
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.cornerBadge,
+            { backgroundColor: getBotBadgeColor(botDiff) },
+          ]}
+        >
+          <Ionicons name="hardware-chip" size={9} color="#0A140F" />
+        </View>
+      )}
+    </View>
+  );
+
+  if (isVertical) {
+    return (
+      <View
+        style={[
+          styles.verticalBox,
+          isCurrentTurn && styles.turnActive,
+          !player.connected && !player.isBot && styles.disconnected,
+        ]}
+      >
+        {avatarNode}
+
+        <View style={styles.vertNameRow}>
+          {player.team !== undefined && (
+            <View
+              style={[
+                styles.teamDot,
+                { backgroundColor: player.team === 0 ? COLORS.gold : COLORS.info },
+              ]}
+            />
+          )}
+          <Text style={styles.vertNickname} numberOfLines={1}>
+            {player.nickname}
+          </Text>
+        </View>
+
+        <View style={styles.vertMetaRow}>
+          {cardCount !== undefined && !isMe && (
+            <View style={styles.cardCountPill}>
+              <Ionicons name="albums-outline" size={9} color={COLORS.textSecondary} />
+              <Text style={styles.cardCountText}>{cardCount}</Text>
+            </View>
+          )}
+          {botDiff && (
+            <Text style={[styles.botDiffMini, { color: getBotBadgeColor(botDiff) }]}>
+              {BOT_DIFFICULTY_LABELS[botDiff].shortLabel}
+            </Text>
+          )}
+        </View>
+
+        {statusText ? (
+          <Text style={styles.statusMini} numberOfLines={1}>
+            {statusText}
+          </Text>
+        ) : null}
+
+        {isThinking ? (
+          <Animated.View style={[styles.thinkingPill, pulseStyle]}>
+            <Text style={styles.thinkingText}>...</Text>
+          </Animated.View>
+        ) : roleBadge ? (
+          <View style={styles.rolePill}>
+            <Text style={styles.roleText} numberOfLines={1}>
+              {roleBadge}
+            </Text>
+          </View>
+        ) : !player.connected && !player.isBot ? (
+          <Text style={styles.offlineText}>Offline</Text>
+        ) : null}
+      </View>
+    );
+  }
 
   return (
     <View
       style={[
-        styles.container,
-        compact && styles.containerCompact,
+        styles.horizontalPill,
         isCurrentTurn && styles.turnActive,
         !player.connected && !player.isBot && styles.disconnected,
       ]}
     >
-      {/* Video tile OR styled avatar */}
-      <View
-        style={[
-          styles.avatarFrame,
-          {
-            width: avatarSize,
-            height: avatarSize,
-            borderRadius: showVideo ? 11 : avatarSize / 2,
-            borderColor: isCurrentTurn
-              ? COLORS.gold
-              : speakingActive
-                ? COLORS.success
-                : COLORS.borderSubtle,
-            borderWidth: isCurrentTurn || speakingActive ? 2.2 : 1.2,
-            backgroundColor: player.avatarColor || COLORS.bgElevated,
-          },
-        ]}
-      >
-        {showVideo && NativeRTCView ? (
-          <NativeRTCView
-            streamURL={videoStream.toURL()}
-            style={styles.rtcVideo}
-            objectFit="cover"
-            mirror={isMe}
-          />
-        ) : (
-          <Text style={[styles.avatarIcon, compact && { fontSize: 17 }]}>
-            {player.avatarIcon || player.nickname[0]?.toUpperCase() || '?'}
-          </Text>
-        )}
+      {avatarNode}
 
-        {!player.isBot ? (
-          <View
-            style={[
-              styles.cornerBadge,
-              {
-                backgroundColor: player.mediaState.audioEnabled
-                  ? COLORS.success
-                  : 'rgba(6,17,12,0.88)',
-              },
-            ]}
-          >
-            <Ionicons
-              name={player.mediaState.audioEnabled ? 'mic' : 'mic-off'}
-              size={9}
-              color={player.mediaState.audioEnabled ? '#042214' : COLORS.textMuted}
-            />
-          </View>
-        ) : (
-          <View
-            style={[
-              styles.cornerBadge,
-              { backgroundColor: getBotBadgeColor(botDiff) },
-            ]}
-          >
-            <Ionicons name="hardware-chip" size={9} color="#0A140F" />
-          </View>
-        )}
-      </View>
-
-      {/* Info stack */}
       <View style={styles.infoCol}>
         <View style={styles.nameRow}>
           <Text style={styles.nickname} numberOfLines={1}>
@@ -156,21 +218,19 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
         </View>
 
         <View style={styles.metaRow}>
-          {scoreText ? <Text style={styles.scoreText}>{scoreText}</Text> : null}
-          {cardCount !== undefined && !isMe ? (
+          {cardCount !== undefined && !isMe && (
             <View style={styles.cardCountPill}>
               <Ionicons name="albums-outline" size={9} color={COLORS.textSecondary} />
               <Text style={styles.cardCountText}>{cardCount}</Text>
             </View>
-          ) : null}
+          )}
           {botDiff && (
-            <Text style={[styles.botDiffText, { color: getBotBadgeColor(botDiff) }]}>
+            <Text style={[styles.botDiffMini, { color: getBotBadgeColor(botDiff) }]}>
               {BOT_DIFFICULTY_LABELS[botDiff].shortLabel}
             </Text>
           )}
+          {statusText ? <Text style={styles.statusText}>{statusText}</Text> : null}
         </View>
-
-        {bidText ? <Text style={styles.bidText}>{bidText}</Text> : null}
 
         {isThinking ? (
           <Animated.View style={[styles.thinkingPill, pulseStyle]}>
@@ -189,30 +249,35 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: {
+  horizontalPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 6,
-    borderRadius: RADIUS.lg,
-    backgroundColor: 'rgba(8, 22, 16, 0.90)',
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(6, 22, 15, 0.74)',
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    maxWidth: 196,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    maxWidth: 205,
   },
-  containerCompact: {
-    paddingHorizontal: 7,
-    paddingVertical: 5,
-    gap: 6,
-    maxWidth: 160,
+  verticalBox: {
+    width: 74,
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 5,
+    paddingVertical: 7,
+    borderRadius: RADIUS.lg,
+    backgroundColor: 'rgba(6, 22, 15, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
   },
   turnActive: {
     borderColor: COLORS.gold,
-    backgroundColor: 'rgba(18, 46, 33, 0.95)',
+    backgroundColor: 'rgba(17, 50, 35, 0.90)',
   },
   disconnected: {
-    opacity: 0.58,
+    opacity: 0.55,
   },
   avatarFrame: {
     justifyContent: 'center',
@@ -226,7 +291,7 @@ const styles = StyleSheet.create({
   },
   avatarIcon: {
     color: '#FFF',
-    fontSize: 21,
+    fontSize: 17,
     fontWeight: '800',
   },
   cornerBadge: {
@@ -242,21 +307,36 @@ const styles = StyleSheet.create({
   infoCol: {
     flexShrink: 1,
     gap: 1.5,
+    paddingRight: 4,
   },
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
   },
+  vertNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    maxWidth: 66,
+  },
   nickname: {
     color: COLORS.textPrimary,
     fontSize: 12,
     fontWeight: '800',
-    maxWidth: 92,
+    maxWidth: 105,
+  },
+  vertNickname: {
+    color: COLORS.textPrimary,
+    fontSize: 10.5,
+    fontWeight: '800',
+    textAlign: 'center',
+    flexShrink: 1,
   },
   teamDot: {
-    width: 7,
-    height: 7,
+    width: 6.5,
+    height: 6.5,
     borderRadius: 4,
   },
   metaRow: {
@@ -265,66 +345,72 @@ const styles = StyleSheet.create({
     gap: 5,
     flexWrap: 'wrap',
   },
-  scoreText: {
-    color: COLORS.gold,
-    fontSize: 11,
-    fontWeight: '800',
+  vertMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
   },
   cardCountPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
-    paddingHorizontal: 5,
+    paddingHorizontal: 4.5,
     paddingVertical: 1,
     borderRadius: 5,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
   },
   cardCountText: {
-    color: COLORS.textSecondary,
+    color: COLORS.textPrimary,
     fontSize: 9.5,
     fontWeight: '700',
   },
-  botDiffText: {
-    fontSize: 9.5,
+  botDiffMini: {
+    fontSize: 9,
     fontWeight: '800',
     textTransform: 'uppercase',
     letterSpacing: 0.3,
   },
-  bidText: {
-    color: COLORS.info,
-    fontSize: 10,
+  statusText: {
+    color: COLORS.goldBright,
+    fontSize: 10.5,
     fontWeight: '700',
   },
+  statusMini: {
+    color: COLORS.goldBright,
+    fontSize: 9.5,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
   rolePill: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 5,
+    alignSelf: 'center',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: RADIUS.full,
     backgroundColor: COLORS.goldSoft,
   },
   roleText: {
-    color: COLORS.gold,
+    color: COLORS.goldBright,
     fontSize: 8.5,
     fontWeight: '800',
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
   thinkingPill: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 5,
-    backgroundColor: 'rgba(240, 106, 82, 0.2)',
+    alignSelf: 'center',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(240, 106, 82, 0.22)',
   },
   thinkingText: {
     color: COLORS.botExpert,
     fontSize: 8.5,
     fontWeight: '800',
-    letterSpacing: 0.2,
   },
   offlineText: {
     color: COLORS.danger,
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '700',
   },
 });
