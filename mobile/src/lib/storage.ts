@@ -1,6 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Constants from 'expo-constants';
-import { DeckStyle } from '@bisca/shared';
+import { BotDifficulty, DeckStyle } from '@bisca/shared';
 import { AVATAR_COLORS, AVATAR_ICONS } from '../theme/tokens';
 
 const STORAGE_KEYS = {
@@ -8,9 +7,9 @@ const STORAGE_KEYS = {
   NICKNAME: '@bisca/nickname',
   AVATAR_COLOR: '@bisca/avatarColor',
   AVATAR_ICON: '@bisca/avatarIcon',
-  SERVER_URL: '@bisca/serverUrl',
   DECK_STYLE: '@bisca/deckStyle',
   SOUND_MUTED: '@bisca/soundMuted',
+  BOT_DIFFICULTY: '@bisca/botDifficulty',
 };
 
 export interface LocalPlayerProfile {
@@ -18,56 +17,9 @@ export interface LocalPlayerProfile {
   nickname: string;
   avatarColor: string;
   avatarIcon: string;
-  serverUrl: string;
   deckStyle: DeckStyle;
   soundMuted: boolean;
-}
-
-const LOCAL_OR_PLACEHOLDER_HOSTS = new Set([
-  'localhost',
-  '127.0.0.1',
-  '0.0.0.0',
-  '10.0.2.2',
-  '10.0.3.2',
-  'your-bisca-server.onrender.com',
-  'example.com',
-]);
-
-const PRIVATE_HOST_PATTERNS = [
-  /^192\.168\./,
-  /^10\./,
-  /^172\.(1[6-9]|2\d|3[01])\./,
-  /\.local$/,
-  /\.example\.com$/,
-];
-
-export function isLocalOrPlaceholderUrl(rawUrl: string): boolean {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return true;
-  if (!/^https?:\/\//i.test(trimmed)) return true;
-
-  try {
-    const parsed = new URL(trimmed);
-    const host = parsed.hostname.toLowerCase();
-    if (!host) return true;
-    if (LOCAL_OR_PLACEHOLDER_HOSTS.has(host)) return true;
-    if (PRIVATE_HOST_PATTERNS.some((re) => re.test(host))) return true;
-    return false;
-  } catch {
-    return true;
-  }
-}
-
-export function isValidCloudServerUrl(rawUrl: string): boolean {
-  const trimmed = rawUrl.trim();
-  if (!trimmed || isLocalOrPlaceholderUrl(trimmed)) return false;
-
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
+  defaultBotDifficulty: BotDifficulty;
 }
 
 function generatePlayerId(): string {
@@ -75,15 +27,13 @@ function generatePlayerId(): string {
   return `pl-${Date.now().toString(36)}-${randomPart()}${randomPart()}`;
 }
 
-export function getDefaultServerUrl(): string {
-  const envUrl = process.env.EXPO_PUBLIC_SERVER_URL;
-  const extraUrl = (Constants.expoConfig?.extra as { serverUrl?: string } | undefined)?.serverUrl;
-  const candidate = (envUrl || extraUrl || '').trim().replace(/\/$/, '');
-
-  if (candidate && !isLocalOrPlaceholderUrl(candidate)) {
-    return candidate;
+export function generateRoomCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 5; i++) {
+    code += alphabet[Math.floor(Math.random() * alphabet.length)];
   }
-  return '';
+  return code;
 }
 
 export async function loadPlayerProfile(): Promise<LocalPlayerProfile> {
@@ -96,20 +46,18 @@ export async function loadPlayerProfile(): Promise<LocalPlayerProfile> {
     await AsyncStorage.setItem(STORAGE_KEYS.PLAYER_ID, playerId);
   }
 
-  const storedServerUrl = (map.get(STORAGE_KEYS.SERVER_URL) ?? '').trim().replace(/\/$/, '');
-  const serverUrl =
-    storedServerUrl && !isLocalOrPlaceholderUrl(storedServerUrl)
-      ? storedServerUrl
-      : getDefaultServerUrl();
+  const rawDiff = map.get(STORAGE_KEYS.BOT_DIFFICULTY);
+  const defaultBotDifficulty: BotDifficulty =
+    rawDiff === 'easy' || rawDiff === 'medium' || rawDiff === 'expert' ? rawDiff : 'medium';
 
   return {
     playerId,
     nickname: map.get(STORAGE_KEYS.NICKNAME) ?? '',
     avatarColor: map.get(STORAGE_KEYS.AVATAR_COLOR) ?? AVATAR_COLORS[0],
     avatarIcon: map.get(STORAGE_KEYS.AVATAR_ICON) ?? AVATAR_ICONS[0],
-    serverUrl,
     deckStyle: (map.get(STORAGE_KEYS.DECK_STYLE) as DeckStyle) || 'trevigiane',
     soundMuted: map.get(STORAGE_KEYS.SOUND_MUTED) === 'true',
+    defaultBotDifficulty,
   };
 }
 
@@ -118,12 +66,12 @@ export async function savePlayerProfile(partial: Partial<LocalPlayerProfile>): P
   if (partial.nickname !== undefined) pairs.push([STORAGE_KEYS.NICKNAME, partial.nickname]);
   if (partial.avatarColor !== undefined) pairs.push([STORAGE_KEYS.AVATAR_COLOR, partial.avatarColor]);
   if (partial.avatarIcon !== undefined) pairs.push([STORAGE_KEYS.AVATAR_ICON, partial.avatarIcon]);
-  if (partial.serverUrl !== undefined) {
-    pairs.push([STORAGE_KEYS.SERVER_URL, partial.serverUrl.trim().replace(/\/$/, '')]);
-  }
   if (partial.deckStyle !== undefined) pairs.push([STORAGE_KEYS.DECK_STYLE, partial.deckStyle]);
   if (partial.soundMuted !== undefined) {
     pairs.push([STORAGE_KEYS.SOUND_MUTED, partial.soundMuted ? 'true' : 'false']);
+  }
+  if (partial.defaultBotDifficulty !== undefined) {
+    pairs.push([STORAGE_KEYS.BOT_DIFFICULTY, partial.defaultBotDifficulty]);
   }
   if (pairs.length > 0) {
     await AsyncStorage.multiSet(pairs);

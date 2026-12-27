@@ -13,14 +13,17 @@ import {
   DeckStyle,
   GameAction,
   GameClientView,
+  isAssoDiDenari,
   Player,
   resolveVisualSuit,
   RoomPublicState,
 } from '@bisca/shared';
 import { GAMES_META } from '../../lib/gameRules';
 import { COLORS, RADIUS } from '../../theme/tokens';
+import { useResponsiveLayout } from '../../theme/useResponsiveLayout';
 import { PlayingCard } from '../cards/PlayingCard';
 import { SuitSymbol } from '../cards/SuitSymbols';
+import { FeltBackground } from './FeltBackground';
 import { PlayerSeat } from './PlayerSeat';
 import { RulesModal } from './RulesModal';
 import { ScopaCaptureModal } from './ScopaCaptureModal';
@@ -73,6 +76,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   onScopaFeedback,
   onTurnFeedback,
 }) => {
+  const { isLandscape, isShortHeight } = useResponsiveLayout();
   const [rulesOpen, setRulesOpen] = useState(false);
   const [selectedDefenseCardId, setSelectedDefenseCardId] = useState<string | null>(null);
   const [scopaBanner, setScopaBanner] = useState<string | null>(null);
@@ -84,7 +88,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   const gameMeta = GAMES_META[view.gameType];
   const playableSet = useMemo(() => new Set(view.playableCardIds), [view.playableCardIds]);
 
-  // Trigger sound effects, haptics, and Scopa banner on new server events
   useEffect(() => {
     const eff = view.lastEventEffect;
     if (!eff || eff.seq === lastSeqRef.current) return;
@@ -104,7 +107,6 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
   }, [view.lastEventEffect, onCardPlayFeedback, onCaptureFeedback, onScopaFeedback]);
 
-  // Gentle chime when turn transitions to local player
   useEffect(() => {
     if (
       view.currentTurnPlayerId === myPlayerId &&
@@ -116,14 +118,12 @@ export const GameTable: React.FC<GameTableProps> = ({
     prevTurnRef.current = view.currentTurnPlayerId;
   }, [view.currentTurnPlayerId, view.phase, myPlayerId, onTurnFeedback]);
 
-  // Clear pending defense selection when state updates
   useEffect(() => {
     if (selectedDefenseCardId && !playableSet.has(selectedDefenseCardId)) {
       setSelectedDefenseCardId(null);
     }
   }, [playableSet, selectedDefenseCardId]);
 
-  // Rotate seats around the table so local player is always at the bottom
   const { me, topPlayer, leftPlayer, rightPlayer } = useMemo(() => {
     const ordered = [...room.players].sort((a, b) => a.seatIndex - b.seatIndex);
     const myIdx = Math.max(0, ordered.findIndex((p) => p.id === myPlayerId));
@@ -142,6 +142,17 @@ export const GameTable: React.FC<GameTableProps> = ({
       rightPlayer: rotated[3],
     };
   }, [room.players, myPlayerId]);
+
+  const getSpecialBadge = (card: Card): 'asso-high' | 'asso-low' | 'settebello' | null => {
+    if (view.gameType === 'bisca' && isAssoDiDenari(card)) {
+      const rule = view.specific.bisca?.assoDenariRule ?? 'highest';
+      return rule === 'highest' ? 'asso-high' : 'asso-low';
+    }
+    if (view.gameType === 'scopa' && card.suit === 'denari' && card.rank === 7) {
+      return 'settebello';
+    }
+    return null;
+  };
 
   const getPlayerScoreText = (p: Player): string => {
     const key = view.isTeamGame ? `team-${p.team ?? 0}` : p.id;
@@ -190,7 +201,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   const handleTapHandCard = (card: Card) => {
     if (!playableSet.has(card.id)) return;
 
-    // Special case: Durak defender holding a card that can beat 2+ undefended attack cards
     if (
       view.gameType === 'durak' &&
       view.specific.durak &&
@@ -225,32 +235,58 @@ export const GameTable: React.FC<GameTableProps> = ({
   };
 
   const visualTrumpSuit = view.trumpSuit ? resolveVisualSuit(view.trumpSuit, deckStyle) : null;
+  const handCardSize = isShortHeight || view.myHand.length > 7 ? 'sm' : 'md';
+  const centerCardSize = isShortHeight ? 'sm' : 'md';
 
   return (
     <View style={styles.root}>
-      {/* Compact Top Bar */}
-      <View style={styles.topBar}>
+      {/* Compact Header Bar */}
+      <View style={[styles.topBar, isShortHeight && styles.topBarCompact]}>
         <Pressable
           onPress={isHost ? onReturnLobby : onLeave}
           style={styles.topIconBtn}
           hitSlop={6}
         >
-          <Ionicons name="chevron-back" size={20} color={COLORS.textPrimary} />
+          <Ionicons name="chevron-back" size={19} color={COLORS.textPrimary} />
         </Pressable>
 
         <View style={styles.topTitleGroup}>
-          <Text style={styles.topTitle}>
-            {gameMeta.title} · #{room.code}
+          <Text style={styles.topTitle} numberOfLines={1}>
+            {gameMeta.shortTitle} · #{room.code}
           </Text>
-          <Text style={styles.topSubtitle}>
+          <Text style={styles.topSubtitle} numberOfLines={1}>
             Mano {view.roundNumber}
             {view.gameType === 'bisca' && view.specific.bisca
-              ? `/${view.specific.bisca.totalRounds} (${view.specific.bisca.cardsThisRound} carte)`
+              ? `/${view.specific.bisca.totalRounds} · ${view.specific.bisca.cardsThisRound} carte`
               : ''}
           </Text>
         </View>
 
         <View style={styles.topActions}>
+          {view.gameType === 'bisca' && view.specific.bisca && (
+            <View
+              style={[
+                styles.assoRuleChip,
+                view.specific.bisca.assoDenariRule === 'highest'
+                  ? styles.assoRuleChipHigh
+                  : styles.assoRuleChipLow,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.assoRuleChipText,
+                  {
+                    color:
+                      view.specific.bisca.assoDenariRule === 'highest'
+                        ? COLORS.gold
+                        : '#FCA5A5',
+                  },
+                ]}
+              >
+                A♦ {view.specific.bisca.assoDenariRule === 'highest' ? 'MAX' : 'MIN'}
+              </Text>
+            </View>
+          )}
           <Pressable onPress={onToggleDeckStyle} style={styles.deckPill}>
             <Text style={styles.deckPillText}>
               {deckStyle === 'trevigiane' ? 'Trev.' : 'Fran.'}
@@ -259,324 +295,358 @@ export const GameTable: React.FC<GameTableProps> = ({
           <Pressable onPress={onToggleMute} style={styles.topIconBtn}>
             <Ionicons
               name={soundMuted ? 'volume-mute' : 'volume-high'}
-              size={18}
+              size={17}
               color={soundMuted ? COLORS.textMuted : COLORS.gold}
             />
           </Pressable>
           <Pressable onPress={() => setRulesOpen(true)} style={styles.topIconBtn}>
-            <Ionicons name="help-circle-outline" size={20} color={COLORS.textSecondary} />
+            <Ionicons name="help-circle-outline" size={19} color={COLORS.textSecondary} />
           </Pressable>
         </View>
       </View>
 
       {/* Main Felt Arena */}
-      <View style={styles.tableOuter}>
-        <View style={styles.feltTable}>
-          {/* Top Seat (2p opponent or 4p partner) */}
-          {topPlayer && (
-            <View style={styles.topSeatSlot}>
-              <PlayerSeat
-                player={topPlayer}
-                isCurrentTurn={view.currentTurnPlayerId === topPlayer.id}
-                roleBadge={getPlayerRoleBadge(topPlayer)}
-                cardCount={view.handCounts[topPlayer.id]}
-                scoreText={getPlayerScoreText(topPlayer)}
-                bidText={getPlayerBidText(topPlayer)}
-                videoStream={remoteStreams[topPlayer.id]}
-                compact
-              />
-            </View>
-          )}
+      <View style={[styles.tableOuter, isShortHeight && styles.tableOuterCompact]}>
+        <View style={styles.walnutFrame}>
+          <View style={styles.feltTable}>
+            <FeltBackground />
 
-          {/* Middle Row: Left Seat | Felt Center | Right Seat */}
-          <View style={styles.middleRow}>
-            {leftPlayer && (
-              <View style={styles.sideSeatLeft}>
+            {/* Top Seat */}
+            {topPlayer && (
+              <View style={styles.topSeatSlot}>
                 <PlayerSeat
-                  player={leftPlayer}
-                  isCurrentTurn={view.currentTurnPlayerId === leftPlayer.id}
-                  roleBadge={getPlayerRoleBadge(leftPlayer)}
-                  cardCount={view.handCounts[leftPlayer.id]}
-                  scoreText={getPlayerScoreText(leftPlayer)}
-                  bidText={getPlayerBidText(leftPlayer)}
-                  videoStream={remoteStreams[leftPlayer.id]}
+                  player={topPlayer}
+                  isCurrentTurn={view.currentTurnPlayerId === topPlayer.id}
+                  isThinking={view.thinkingBotId === topPlayer.id}
+                  roleBadge={getPlayerRoleBadge(topPlayer)}
+                  cardCount={view.handCounts[topPlayer.id]}
+                  scoreText={getPlayerScoreText(topPlayer)}
+                  bidText={getPlayerBidText(topPlayer)}
+                  videoStream={remoteStreams[topPlayer.id]}
                   compact
                 />
               </View>
             )}
 
-            {/* Center Felt Surface */}
-            <View style={styles.centerArena}>
-              {/* Deck + Trump Badge (Briscola, Durak, Bisca, Scopa, 2p Tressette) */}
-              {(view.deckCount > 0 || view.trumpCard || visualTrumpSuit) && (
-                <View style={styles.deckStrip}>
-                  {view.deckCount > 0 && (
-                    <View style={styles.deckPileWrap}>
-                      <PlayingCard faceDown deckStyle={deckStyle} size="xs" />
-                      <View style={styles.deckBadge}>
-                        <Text style={styles.deckBadgeText}>{view.deckCount}</Text>
+            {/* Middle Row: Left | Center | Right */}
+            <View style={styles.middleRow}>
+              {leftPlayer && (
+                <View style={styles.sideSeat}>
+                  <PlayerSeat
+                    player={leftPlayer}
+                    isCurrentTurn={view.currentTurnPlayerId === leftPlayer.id}
+                    isThinking={view.thinkingBotId === leftPlayer.id}
+                    roleBadge={getPlayerRoleBadge(leftPlayer)}
+                    cardCount={view.handCounts[leftPlayer.id]}
+                    scoreText={getPlayerScoreText(leftPlayer)}
+                    bidText={getPlayerBidText(leftPlayer)}
+                    videoStream={remoteStreams[leftPlayer.id]}
+                    compact
+                  />
+                </View>
+              )}
+
+              {/* Center Play Surface */}
+              <View style={styles.centerArena}>
+                {(view.deckCount > 0 || view.trumpCard || visualTrumpSuit) && (
+                  <View style={styles.deckStrip}>
+                    {view.deckCount > 0 && (
+                      <View style={styles.deckPileWrap}>
+                        <PlayingCard faceDown deckStyle={deckStyle} size="xs" />
+                        <View style={styles.deckBadge}>
+                          <Text style={styles.deckBadgeText}>{view.deckCount}</Text>
+                        </View>
                       </View>
-                    </View>
-                  )}
+                    )}
 
-                  {view.trumpCard ? (
-                    <View style={styles.trumpWrap}>
-                      <PlayingCard
-                        card={view.trumpCard}
-                        deckStyle={deckStyle}
-                        size="xs"
-                        highlighted
-                      />
-                      <Text style={styles.trumpMiniLabel}>Briscola</Text>
-                    </View>
-                  ) : visualTrumpSuit ? (
-                    <View style={styles.trumpSuitChip}>
-                      <SuitSymbol suit={visualTrumpSuit} size={18} />
-                      <Text style={styles.trumpMiniLabel}>Briscola</Text>
-                    </View>
-                  ) : null}
+                    {view.trumpCard ? (
+                      <View style={styles.trumpWrap}>
+                        <PlayingCard
+                          card={view.trumpCard}
+                          deckStyle={deckStyle}
+                          size="xs"
+                          specialBadge={getSpecialBadge(view.trumpCard)}
+                          highlighted
+                        />
+                        <Text style={styles.trumpMiniLabel}>Briscola</Text>
+                      </View>
+                    ) : visualTrumpSuit ? (
+                      <View style={styles.trumpSuitChip}>
+                        <SuitSymbol suit={visualTrumpSuit} size={16} />
+                        <Text style={styles.trumpMiniLabel}>Briscola</Text>
+                      </View>
+                    ) : null}
 
-                  {view.gameType === 'durak' && (view.specific.durak?.discardCount ?? 0) > 0 && (
-                    <View style={styles.discardChip}>
-                      <Text style={styles.discardText}>
-                        Bito: {view.specific.durak?.discardCount}
-                      </Text>
-                    </View>
-                  )}
-                </View>
-              )}
-
-              {/* GAME-SPECIFIC CENTER TABLE */}
-              {/* 1. Briscola / Tressette / Bisca Trick Area */}
-              {(view.gameType === 'briscola' ||
-                view.gameType === 'tressette' ||
-                view.gameType === 'bisca') && (
-                <View style={styles.trickArea}>
-                  {(view.specific.tableCards?.length ?? 0) === 0 ? (
-                    <Text style={styles.feltHint}>
-                      {view.phase === 'bidding'
-                        ? 'Fase dichiarazioni in corso...'
-                        : 'Tocca una carta per giocarla sul tavolo'}
-                    </Text>
-                  ) : (
-                    view.specific.tableCards?.map((tc) => {
-                      const p = room.players.find((pl) => pl.id === tc.playerId);
-                      return (
-                        <View key={tc.card.id} style={styles.trickSlot}>
-                          <PlayingCard card={tc.card} deckStyle={deckStyle} size="md" />
-                          <Text style={styles.trickOwner} numberOfLines={1}>
-                            {p?.nickname ?? ''}
-                          </Text>
-                        </View>
-                      );
-                    })
-                  )}
-                </View>
-              )}
-
-              {/* 2p Tressette last drawn reveal */}
-              {view.gameType === 'tressette' &&
-                view.specific.tressetteLastDrawn &&
-                view.specific.tressetteLastDrawn.length > 0 && (
-                  <View style={styles.tressetteDrawnBar}>
-                    <Text style={styles.tressetteDrawnLabel}>Ultime pescate:</Text>
-                    {view.specific.tressetteLastDrawn.map((d) => {
-                      const pl = room.players.find((x) => x.id === d.playerId);
-                      return (
-                        <View key={d.card.id} style={styles.drawnMiniItem}>
-                          <PlayingCard card={d.card} deckStyle={deckStyle} size="xs" />
-                          <Text style={styles.drawnMiniName} numberOfLines={1}>
-                            {pl?.nickname}
-                          </Text>
-                        </View>
-                      );
-                    })}
+                    {view.gameType === 'durak' && (view.specific.durak?.discardCount ?? 0) > 0 && (
+                      <View style={styles.discardChip}>
+                        <Text style={styles.discardText}>
+                          Bito: {view.specific.durak?.discardCount}
+                        </Text>
+                      </View>
+                    )}
                   </View>
                 )}
 
-              {/* 2. Scopa Open Table Cards */}
-              {view.gameType === 'scopa' && (
-                <View style={styles.scopaGrid}>
-                  {(view.specific.scopaTableCards?.length ?? 0) === 0 ? (
-                    <Text style={styles.feltHint}>Tavolo vuoto! Cala una carta.</Text>
-                  ) : (
-                    view.specific.scopaTableCards?.map((card) => (
-                      <PlayingCard
-                        key={card.id}
-                        card={card}
-                        deckStyle={deckStyle}
-                        size="sm"
-                      />
-                    ))
-                  )}
-                </View>
-              )}
-
-              {/* 3. Durak Attack/Defense Bout Pairs */}
-              {view.gameType === 'durak' && view.specific.durak && (
-                <View style={styles.durakArena}>
-                  {view.specific.durak.boutPairs.length === 0 ? (
-                    <Text style={styles.feltHint}>
-                      {view.specific.durak.attackerId === myPlayerId
-                        ? 'Tocca una carta per iniziare l’attacco!'
-                        : `In attesa dell’attacco di ${room.players.find((p) => p.id === view.specific.durak?.attackerId)?.nickname ?? ''}...`}
-                    </Text>
-                  ) : (
-                    <View style={styles.durakPairsGrid}>
-                      {view.specific.durak.boutPairs.map((pair, idx) => {
-                        const isTargetable =
-                          selectedDefenseCardId !== null &&
-                          (view.specific.durak?.defendableAttackIndices[
-                            selectedDefenseCardId
-                          ]?.includes(idx) ??
-                            false);
+                {/* Briscola / Tressette / Bisca Tricks */}
+                {(view.gameType === 'briscola' ||
+                  view.gameType === 'tressette' ||
+                  view.gameType === 'bisca') && (
+                  <View style={styles.trickArea}>
+                    {(view.specific.tableCards?.length ?? 0) === 0 ? (
+                      <Text style={styles.feltHint}>
+                        {view.phase === 'bidding'
+                          ? 'Fase dichiarazioni in corso...'
+                          : 'Tocca una carta per giocarla'}
+                      </Text>
+                    ) : (
+                      view.specific.tableCards?.map((tc) => {
+                        const p = room.players.find((pl) => pl.id === tc.playerId);
                         return (
-                          <Pressable
-                            key={pair.attack.id}
-                            onPress={() => handleDurakTargetAttack(idx)}
-                            disabled={!isTargetable}
-                            style={styles.durakPairSlot}
-                          >
+                          <View key={tc.card.id} style={styles.trickSlot}>
                             <PlayingCard
-                              card={pair.attack}
+                              card={tc.card}
                               deckStyle={deckStyle}
-                              size="sm"
-                              highlighted={isTargetable}
+                              size={centerCardSize}
+                              specialBadge={getSpecialBadge(tc.card)}
                             />
-                            {pair.defense && (
-                              <View style={styles.durakDefenseOverlay}>
-                                <PlayingCard
-                                  card={pair.defense}
-                                  deckStyle={deckStyle}
-                                  size="sm"
-                                />
-                              </View>
-                            )}
-                          </Pressable>
+                            <Text style={styles.trickOwner} numberOfLines={1}>
+                              {p?.nickname ?? ''}
+                            </Text>
+                          </View>
+                        );
+                      })
+                    )}
+                  </View>
+                )}
+
+                {/* 2p Tressette revealed draw */}
+                {view.gameType === 'tressette' &&
+                  view.specific.tressetteLastDrawn &&
+                  view.specific.tressetteLastDrawn.length > 0 && (
+                    <View style={styles.tressetteDrawnBar}>
+                      <Text style={styles.tressetteDrawnLabel}>Pescate:</Text>
+                      {view.specific.tressetteLastDrawn.map((d) => {
+                        const pl = room.players.find((x) => x.id === d.playerId);
+                        return (
+                          <View key={d.card.id} style={styles.drawnMiniItem}>
+                            <PlayingCard card={d.card} deckStyle={deckStyle} size="xs" />
+                            <Text style={styles.drawnMiniName} numberOfLines={1}>
+                              {pl?.nickname}
+                            </Text>
+                          </View>
                         );
                       })}
                     </View>
                   )}
 
-                  {/* Durak Take / Bito Action Buttons */}
-                  {(view.specific.durak.canTake || view.specific.durak.canPassBito) && (
-                    <View style={styles.durakActionsRow}>
-                      {view.specific.durak.canTake && (
-                        <Pressable
-                          style={styles.durakTakeBtn}
-                          onPress={() => onSendAction({ type: 'DURAK_TAKE' })}
-                        >
-                          <Ionicons name="hand-left-outline" size={16} color="#FFF" />
-                          <Text style={styles.durakBtnText}>Prendi carte</Text>
-                        </Pressable>
-                      )}
-                      {view.specific.durak.canPassBito && (
-                        <Pressable
-                          style={styles.durakBitoBtn}
-                          onPress={() => onSendAction({ type: 'DURAK_PASS' })}
-                        >
-                          <Ionicons name="checkmark-done" size={16} color="#1A1405" />
-                          <Text style={styles.durakBitoText}>
-                            {view.specific.durak.defenderTaking ? 'Fatto (Conferma)' : 'Bito / Passo'}
-                          </Text>
-                        </Pressable>
-                      )}
-                    </View>
-                  )}
-                </View>
-              )}
-
-              {/* 4. Bisca (Oh Hell) Bidding Bar */}
-              {view.gameType === 'bisca' &&
-                view.phase === 'bidding' &&
-                view.currentTurnPlayerId === myPlayerId &&
-                view.specific.bisca && (
-                  <View style={styles.biscaBidCard}>
-                    <Text style={styles.biscaBidTitle}>
-                      Quante prese pensi di fare?
-                    </Text>
-                    {view.specific.bisca.forbiddenBid !== null && (
-                      <Text style={styles.biscaBidHookNote}>
-                        Sei il mazziere: non puoi chiamare {view.specific.bisca.forbiddenBid}.
-                      </Text>
+                {/* Scopa Open Table */}
+                {view.gameType === 'scopa' && (
+                  <View style={styles.scopaGrid}>
+                    {(view.specific.scopaTableCards?.length ?? 0) === 0 ? (
+                      <Text style={styles.feltHint}>Tavolo vuoto · cala una carta</Text>
+                    ) : (
+                      view.specific.scopaTableCards?.map((card) => (
+                        <PlayingCard
+                          key={card.id}
+                          card={card}
+                          deckStyle={deckStyle}
+                          size="sm"
+                          specialBadge={getSpecialBadge(card)}
+                        />
+                      ))
                     )}
-                    <View style={styles.biscaBidRow}>
-                      {Array.from(
-                        { length: view.specific.bisca.cardsThisRound + 1 },
-                        (_, n) => {
-                          const forbidden = view.specific.bisca?.forbiddenBid === n;
-                          return (
-                            <Pressable
-                              key={n}
-                              disabled={forbidden}
-                              onPress={() => onSendAction({ type: 'BISCA_BID', bid: n })}
-                              style={[
-                                styles.bidNumberBtn,
-                                forbidden && styles.bidNumberForbidden,
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.bidNumberText,
-                                  forbidden && styles.bidNumberTextForbidden,
-                                ]}
-                              >
-                                {n}
-                              </Text>
-                            </Pressable>
-                          );
-                        }
-                      )}
-                    </View>
                   </View>
                 )}
 
-              {/* Scopa! Celebration Toast */}
-              {scopaBanner && (
-                <Animated.View
-                  entering={ZoomIn.springify()}
-                  exiting={FadeOut.duration(260)}
-                  style={styles.scopaBanner}
-                >
-                  <Ionicons name="sparkles" size={20} color="#1A1405" />
-                  <Text style={styles.scopaBannerText}>{scopaBanner}</Text>
-                </Animated.View>
+                {/* Durak Bouts */}
+                {view.gameType === 'durak' && view.specific.durak && (
+                  <View style={styles.durakArena}>
+                    {view.specific.durak.boutPairs.length === 0 ? (
+                      <Text style={styles.feltHint}>
+                        {view.specific.durak.attackerId === myPlayerId
+                          ? 'Tocca una carta per attaccare'
+                          : `Attesa attacco di ${room.players.find((p) => p.id === view.specific.durak?.attackerId)?.nickname ?? ''}...`}
+                      </Text>
+                    ) : (
+                      <View style={styles.durakPairsGrid}>
+                        {view.specific.durak.boutPairs.map((pair, idx) => {
+                          const isTargetable =
+                            selectedDefenseCardId !== null &&
+                            (view.specific.durak?.defendableAttackIndices[
+                              selectedDefenseCardId
+                            ]?.includes(idx) ??
+                              false);
+                          return (
+                            <Pressable
+                              key={pair.attack.id}
+                              onPress={() => handleDurakTargetAttack(idx)}
+                              disabled={!isTargetable}
+                              style={styles.durakPairSlot}
+                            >
+                              <PlayingCard
+                                card={pair.attack}
+                                deckStyle={deckStyle}
+                                size="sm"
+                                highlighted={isTargetable}
+                              />
+                              {pair.defense && (
+                                <View style={styles.durakDefenseOverlay}>
+                                  <PlayingCard
+                                    card={pair.defense}
+                                    deckStyle={deckStyle}
+                                    size="sm"
+                                  />
+                                </View>
+                              )}
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    )}
+
+                    {(view.specific.durak.canTake || view.specific.durak.canPassBito) && (
+                      <View style={styles.durakActionsRow}>
+                        {view.specific.durak.canTake && (
+                          <Pressable
+                            style={styles.durakTakeBtn}
+                            onPress={() => onSendAction({ type: 'DURAK_TAKE' })}
+                          >
+                            <Ionicons name="hand-left-outline" size={15} color="#FFF" />
+                            <Text style={styles.durakBtnText}>Prendi</Text>
+                          </Pressable>
+                        )}
+                        {view.specific.durak.canPassBito && (
+                          <Pressable
+                            style={styles.durakBitoBtn}
+                            onPress={() => onSendAction({ type: 'DURAK_PASS' })}
+                          >
+                            <Ionicons name="checkmark-done" size={15} color="#1A1405" />
+                            <Text style={styles.durakBitoText}>
+                              {view.specific.durak.defenderTaking ? 'Conferma' : 'Bito'}
+                            </Text>
+                          </Pressable>
+                        )}
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {/* Bisca Bidding Prompt */}
+                {view.gameType === 'bisca' &&
+                  view.phase === 'bidding' &&
+                  view.currentTurnPlayerId === myPlayerId &&
+                  view.specific.bisca && (
+                    <View style={styles.biscaBidCard}>
+                      <Text style={styles.biscaBidTitle}>
+                        Quante prese dichiari?
+                      </Text>
+                      {view.specific.bisca.forbiddenBid !== null && (
+                        <Text style={styles.biscaBidHookNote}>
+                          Mazziere: non puoi chiamare {view.specific.bisca.forbiddenBid}.
+                        </Text>
+                      )}
+                      <View style={styles.biscaBidRow}>
+                        {Array.from(
+                          { length: view.specific.bisca.cardsThisRound + 1 },
+                          (_, n) => {
+                            const forbidden = view.specific.bisca?.forbiddenBid === n;
+                            return (
+                              <Pressable
+                                key={n}
+                                disabled={forbidden}
+                                onPress={() => onSendAction({ type: 'BISCA_BID', bid: n })}
+                                style={[
+                                  styles.bidNumberBtn,
+                                  forbidden && styles.bidNumberForbidden,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.bidNumberText,
+                                    forbidden && styles.bidNumberTextForbidden,
+                                  ]}
+                                >
+                                  {n}
+                                </Text>
+                              </Pressable>
+                            );
+                          }
+                        )}
+                      </View>
+                    </View>
+                  )}
+
+                {/* Scopa Celebration Banner */}
+                {scopaBanner && (
+                  <Animated.View
+                    entering={ZoomIn.springify()}
+                    exiting={FadeOut.duration(260)}
+                    style={styles.scopaBanner}
+                  >
+                    <Ionicons name="sparkles" size={18} color="#1A1405" />
+                    <Text style={styles.scopaBannerText}>{scopaBanner}</Text>
+                  </Animated.View>
+                )}
+              </View>
+
+              {rightPlayer && (
+                <View style={styles.sideSeat}>
+                  <PlayerSeat
+                    player={rightPlayer}
+                    isCurrentTurn={view.currentTurnPlayerId === rightPlayer.id}
+                    isThinking={view.thinkingBotId === rightPlayer.id}
+                    roleBadge={getPlayerRoleBadge(rightPlayer)}
+                    cardCount={view.handCounts[rightPlayer.id]}
+                    scoreText={getPlayerScoreText(rightPlayer)}
+                    bidText={getPlayerBidText(rightPlayer)}
+                    videoStream={remoteStreams[rightPlayer.id]}
+                    compact
+                  />
+                </View>
               )}
             </View>
 
-            {rightPlayer && (
-              <View style={styles.sideSeatRight}>
-                <PlayerSeat
-                  player={rightPlayer}
-                  isCurrentTurn={view.currentTurnPlayerId === rightPlayer.id}
-                  roleBadge={getPlayerRoleBadge(rightPlayer)}
-                  cardCount={view.handCounts[rightPlayer.id]}
-                  scoreText={getPlayerScoreText(rightPlayer)}
-                  bidText={getPlayerBidText(rightPlayer)}
-                  videoStream={remoteStreams[rightPlayer.id]}
-                  compact
-                />
-              </View>
-            )}
-          </View>
-
-          {/* Status Ticker */}
-          <View style={styles.ticker}>
-            <Text style={styles.tickerText} numberOfLines={2}>
-              {selectedDefenseCardId
-                ? 'Tocca la carta d’attacco evidenziata sul tavolo che vuoi battere!'
-                : view.lastActionText}
-            </Text>
+            {/* Ticker */}
+            <View style={styles.ticker}>
+              <Text style={styles.tickerText} numberOfLines={2}>
+                {selectedDefenseCardId
+                  ? 'Tocca la carta evidenziata sul tavolo da battere'
+                  : view.lastActionText}
+              </Text>
+            </View>
           </View>
         </View>
       </View>
 
-      {/* Bottom Zone: Local Player Hand + Video/Audio Controls */}
-      <View style={styles.bottomZone}>
+      {/* Bottom Hand + Controls */}
+      <View
+        style={[
+          styles.bottomZone,
+          isLandscape && styles.bottomZoneLandscape,
+        ]}
+      >
+        {isLandscape && me && (
+          <View style={styles.landscapeMeCol}>
+            <PlayerSeat
+              player={me}
+              isMe
+              isCurrentTurn={view.currentTurnPlayerId === me.id}
+              roleBadge={getPlayerRoleBadge(me)}
+              scoreText={getPlayerScoreText(me)}
+              bidText={getPlayerBidText(me)}
+              videoStream={localStream}
+              compact
+            />
+          </View>
+        )}
+
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.handScroll}
+          contentContainerStyle={[
+            styles.handScroll,
+            isShortHeight && styles.handScrollCompact,
+          ]}
         >
           {view.myHand.map((card, idx) => {
             const isPlayable = playableSet.has(card.id);
@@ -590,11 +660,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                 <PlayingCard
                   card={card}
                   deckStyle={deckStyle}
-                  size={view.myHand.length > 7 ? 'sm' : 'md'}
+                  size={handCardSize}
                   playable={isPlayable}
                   selected={isSelected}
                   dimmed={shouldDim}
-                  enterDelayMs={idx * 25}
+                  specialBadge={getSpecialBadge(card)}
+                  enterDelayMs={idx * 22}
                   onPress={isPlayable ? () => handleTapHandCard(card) : undefined}
                 />
               </View>
@@ -602,47 +673,70 @@ export const GameTable: React.FC<GameTableProps> = ({
           })}
         </ScrollView>
 
-        {/* Bottom Player Seat + Mic/Cam Bar */}
-        <View style={styles.bottomControlsRow}>
-          {me && (
-            <PlayerSeat
-              player={me}
-              isMe
-              isCurrentTurn={view.currentTurnPlayerId === me.id}
-              roleBadge={getPlayerRoleBadge(me)}
-              scoreText={getPlayerScoreText(me)}
-              bidText={getPlayerBidText(me)}
-              videoStream={localStream}
-              compact
-            />
-          )}
-
-          <View style={styles.mediaControlGroup}>
+        {isLandscape ? (
+          <View style={styles.mediaControlGroupCol}>
             <Pressable
               onPress={onToggleAudio}
-              style={[styles.controlCircle, audioEnabled && styles.controlCircleOn]}
+              style={[styles.controlCircleSmall, audioEnabled && styles.controlCircleOn]}
             >
               <Ionicons
                 name={audioEnabled ? 'mic' : 'mic-off'}
-                size={20}
+                size={18}
                 color={audioEnabled ? '#042214' : COLORS.textPrimary}
               />
             </Pressable>
             <Pressable
               onPress={onToggleVideo}
-              style={[styles.controlCircle, videoEnabled && styles.controlCircleOn]}
+              style={[styles.controlCircleSmall, videoEnabled && styles.controlCircleOn]}
             >
               <Ionicons
                 name={videoEnabled ? 'videocam' : 'videocam-off'}
-                size={20}
+                size={18}
                 color={videoEnabled ? '#042214' : COLORS.textPrimary}
               />
             </Pressable>
           </View>
-        </View>
+        ) : (
+          <View style={styles.bottomControlsRow}>
+            {me && (
+              <PlayerSeat
+                player={me}
+                isMe
+                isCurrentTurn={view.currentTurnPlayerId === me.id}
+                roleBadge={getPlayerRoleBadge(me)}
+                scoreText={getPlayerScoreText(me)}
+                bidText={getPlayerBidText(me)}
+                videoStream={localStream}
+                compact
+              />
+            )}
+
+            <View style={styles.mediaControlGroup}>
+              <Pressable
+                onPress={onToggleAudio}
+                style={[styles.controlCircle, audioEnabled && styles.controlCircleOn]}
+              >
+                <Ionicons
+                  name={audioEnabled ? 'mic' : 'mic-off'}
+                  size={19}
+                  color={audioEnabled ? '#042214' : COLORS.textPrimary}
+                />
+              </Pressable>
+              <Pressable
+                onPress={onToggleVideo}
+                style={[styles.controlCircle, videoEnabled && styles.controlCircleOn]}
+              >
+                <Ionicons
+                  name={videoEnabled ? 'videocam' : 'videocam-off'}
+                  size={19}
+                  color={videoEnabled ? '#042214' : COLORS.textPrimary}
+                />
+              </Pressable>
+            </View>
+          </View>
+        )}
       </View>
 
-      {/* Scopa Multi-Capture Choice Modal */}
       {view.specific.pendingCaptureChoices && (
         <ScopaCaptureModal
           visible={view.phase === 'choosing_capture'}
@@ -655,7 +749,6 @@ export const GameTable: React.FC<GameTableProps> = ({
         />
       )}
 
-      {/* Round / Match Over Scoreboard */}
       <ScoreboardModal
         visible={view.phase === 'round_over' || view.phase === 'game_over'}
         view={view}
@@ -666,7 +759,6 @@ export const GameTable: React.FC<GameTableProps> = ({
         onReturnLobby={onReturnLobby}
       />
 
-      {/* Rules Modal */}
       <RulesModal
         visible={rulesOpen}
         gameType={view.gameType}
@@ -685,41 +777,62 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
     backgroundColor: COLORS.bgSurface,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.borderSubtle,
   },
+  topBarCompact: {
+    paddingVertical: 4,
+  },
   topIconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: COLORS.bgCard,
     alignItems: 'center',
     justifyContent: 'center',
   },
   topTitleGroup: {
     flex: 1,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
   },
   topTitle: {
     color: COLORS.textPrimary,
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '800',
   },
   topSubtitle: {
     color: COLORS.textSecondary,
-    fontSize: 11,
+    fontSize: 10.5,
   },
   topActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+  },
+  assoRuleChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+  },
+  assoRuleChipHigh: {
+    backgroundColor: COLORS.goldSoft,
+    borderColor: COLORS.borderStrong,
+  },
+  assoRuleChipLow: {
+    backgroundColor: COLORS.dangerSoft,
+    borderColor: 'rgba(224, 85, 85, 0.45)',
+  },
+  assoRuleChipText: {
+    fontSize: 10,
+    fontWeight: '900',
   },
   deckPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
     borderRadius: RADIUS.full,
     backgroundColor: COLORS.goldSoft,
     borderWidth: 1,
@@ -727,26 +840,36 @@ const styles = StyleSheet.create({
   },
   deckPillText: {
     color: COLORS.gold,
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
   },
   tableOuter: {
     flex: 1,
-    padding: 8,
+    padding: 7,
+  },
+  tableOuterCompact: {
+    padding: 4,
+  },
+  walnutFrame: {
+    flex: 1,
+    borderRadius: 28,
+    padding: 4,
+    backgroundColor: COLORS.feltRail,
+    borderWidth: 1,
+    borderColor: COLORS.feltRailInner,
   },
   feltTable: {
     flex: 1,
-    backgroundColor: COLORS.feltMid,
-    borderRadius: 28,
-    borderWidth: 5,
-    borderColor: COLORS.feltRail,
-    padding: 10,
-    justifyContent: 'space-between',
+    borderRadius: 24,
     overflow: 'hidden',
+    padding: 8,
+    justifyContent: 'space-between',
+    position: 'relative',
   },
   topSeatSlot: {
     alignItems: 'center',
-    marginBottom: 4,
+    marginBottom: 2,
+    zIndex: 4,
   },
   middleRow: {
     flex: 1,
@@ -754,11 +877,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  sideSeatLeft: {
-    alignSelf: 'center',
-    zIndex: 4,
-  },
-  sideSeatRight: {
+  sideSeat: {
     alignSelf: 'center',
     zIndex: 4,
   },
@@ -766,17 +885,17 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
+    gap: 8,
     paddingHorizontal: 4,
   },
   deckStrip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: RADIUS.lg,
-    backgroundColor: 'rgba(6, 22, 15, 0.42)',
+    backgroundColor: 'rgba(6, 20, 14, 0.45)',
   },
   deckPileWrap: {
     position: 'relative',
@@ -784,47 +903,47 @@ const styles = StyleSheet.create({
   deckBadge: {
     position: 'absolute',
     top: -6,
-    right: -8,
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
+    right: -7,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
     backgroundColor: COLORS.gold,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 3,
   },
   deckBadgeText: {
     color: '#1A1405',
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '900',
   },
   trumpWrap: {
     alignItems: 'center',
-    gap: 2,
+    gap: 1,
   },
   trumpSuitChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+    gap: 5,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
     borderRadius: RADIUS.md,
-    backgroundColor: 'rgba(250, 246, 236, 0.12)',
+    backgroundColor: 'rgba(251, 247, 238, 0.12)',
   },
   trumpMiniLabel: {
     color: COLORS.gold,
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 9.5,
+    fontWeight: '800',
   },
   discardChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
     borderRadius: RADIUS.sm,
     backgroundColor: 'rgba(255,255,255,0.08)',
   },
   discardText: {
     color: COLORS.textSecondary,
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
   },
   trickArea: {
@@ -833,136 +952,134 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: 10,
-    minHeight: 116,
+    minHeight: 88,
   },
   trickSlot: {
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
   },
   trickOwner: {
     color: COLORS.textSecondary,
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: '700',
-    maxWidth: 74,
+    maxWidth: 72,
   },
   tressetteDrawnBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    gap: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: RADIUS.md,
-    backgroundColor: 'rgba(6, 17, 12, 0.5)',
+    backgroundColor: 'rgba(6, 17, 12, 0.55)',
   },
   tressetteDrawnLabel: {
     color: COLORS.textMuted,
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '700',
   },
   drawnMiniItem: {
     alignItems: 'center',
-    gap: 2,
+    gap: 1,
   },
   drawnMiniName: {
     color: COLORS.textSecondary,
-    fontSize: 9,
-    maxWidth: 46,
+    fontSize: 8.5,
+    maxWidth: 44,
   },
   scopaGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 8,
-    paddingVertical: 6,
+    gap: 7,
+    paddingVertical: 4,
   },
   durakArena: {
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     width: '100%',
   },
   durakPairsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
-    gap: 12,
-    paddingVertical: 4,
+    gap: 10,
   },
   durakPairSlot: {
     position: 'relative',
-    paddingRight: 14,
-    paddingBottom: 14,
+    paddingRight: 13,
+    paddingBottom: 13,
   },
   durakDefenseOverlay: {
     position: 'absolute',
-    top: 14,
-    left: 14,
+    top: 13,
+    left: 13,
     transform: [{ rotate: '8deg' }],
   },
   durakActionsRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 4,
   },
   durakTakeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     backgroundColor: COLORS.danger,
     paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingVertical: 8,
     borderRadius: RADIUS.full,
   },
   durakBitoBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     backgroundColor: COLORS.gold,
     paddingHorizontal: 16,
-    paddingVertical: 9,
+    paddingVertical: 8,
     borderRadius: RADIUS.full,
   },
   durakBtnText: {
     color: '#FFF',
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   durakBitoText: {
     color: '#1A1405',
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   biscaBidCard: {
-    backgroundColor: 'rgba(8, 24, 17, 0.94)',
+    backgroundColor: 'rgba(8, 22, 16, 0.94)',
     borderRadius: RADIUS.lg,
     borderWidth: 1.5,
     borderColor: COLORS.gold,
-    padding: 12,
+    padding: 10,
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     width: '100%',
     maxWidth: 320,
   },
   biscaBidTitle: {
     color: COLORS.gold,
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '800',
   },
   biscaBidHookNote: {
     color: COLORS.textSecondary,
-    fontSize: 11,
+    fontSize: 10.5,
     textAlign: 'center',
   },
   biscaBidRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
-    gap: 8,
+    gap: 7,
   },
   bidNumberBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 35,
+    height: 35,
+    borderRadius: 18,
     backgroundColor: COLORS.gold,
     alignItems: 'center',
     justifyContent: 'center',
@@ -974,7 +1091,7 @@ const styles = StyleSheet.create({
   },
   bidNumberText: {
     color: '#1A1405',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '900',
   },
   bidNumberTextForbidden: {
@@ -985,10 +1102,10 @@ const styles = StyleSheet.create({
     position: 'absolute',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
     backgroundColor: COLORS.gold,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
     borderRadius: RADIUS.full,
     shadowColor: '#000',
     shadowOpacity: 0.45,
@@ -997,27 +1114,28 @@ const styles = StyleSheet.create({
   },
   scopaBannerText: {
     color: '#1A1405',
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '900',
-    letterSpacing: 1,
+    letterSpacing: 0.9,
   },
   feltHint: {
-    color: 'rgba(243, 247, 244, 0.55)',
-    fontSize: 12.5,
+    color: 'rgba(244, 247, 244, 0.58)',
+    fontSize: 12,
     textAlign: 'center',
     fontStyle: 'italic',
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
   },
   ticker: {
-    backgroundColor: 'rgba(5, 16, 11, 0.65)',
+    backgroundColor: 'rgba(5, 15, 11, 0.68)',
     borderRadius: RADIUS.md,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     alignItems: 'center',
+    zIndex: 3,
   },
   tickerText: {
     color: COLORS.textPrimary,
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '600',
     textAlign: 'center',
   },
@@ -1025,18 +1143,32 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bgSurface,
     borderTopWidth: 1,
     borderTopColor: COLORS.borderSubtle,
-    paddingTop: 10,
-    paddingBottom: 10,
+    paddingTop: 6,
+    paddingBottom: 8,
+    gap: 6,
+  },
+  bottomZoneLandscape: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     gap: 8,
   },
+  landscapeMeCol: {
+    justifyContent: 'center',
+  },
   handScroll: {
-    paddingHorizontal: 14,
-    paddingTop: 12,
+    paddingHorizontal: 12,
+    paddingTop: 8,
     paddingBottom: 4,
     gap: 6,
     flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'flex-end',
+  },
+  handScrollCompact: {
+    paddingTop: 2,
+    paddingBottom: 2,
   },
   handCardWrap: {
     marginHorizontal: 1,
@@ -1045,16 +1177,30 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
   },
   mediaControlGroup: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
+  },
+  mediaControlGroupCol: {
+    flexDirection: 'column',
+    gap: 6,
   },
   controlCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: COLORS.bgElevated,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  controlCircleSmall: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: COLORS.bgElevated,
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,

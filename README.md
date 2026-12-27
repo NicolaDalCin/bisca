@@ -1,95 +1,75 @@
 # Bisca Online
 
-Applicazione mobile multiplayer in tempo reale (**React Native + Expo Router + TypeScript**) con backend autoritativo (**Node.js + Express + Socket.io**) e video/voce peer-to-peer integrata (**WebRTC**).
+Applicazione mobile Android/iOS (**React Native + Expo Router + TypeScript**) **serverless e offline-ready**, con logica di gioco interamente locale sul dispositivo, **multiplayer diretto Peer-to-Peer** via **WebRTC DataChannel** (zero server backend da mantenere acceso), video/voce integrata e **Bot a 3 livelli di difficoltà** con **Card Tracker + ISMCTS**.
 
-Include 5 giochi di carte con architettura modulare (`BaseGameEngine`):
+Include 5 giochi di carte con architettura modulare (`BaseGameEngine` in `shared/src/`):
 - **Briscola** (2 o 4 giocatori a coppie, partita secca o al meglio di 3)
-- **Scopa** (2 o 4 giocatori a coppie, prese esatte, scelta manuale combinazioni, Scope e calcolo 4 punti standard)
+- **Scopa** (2 o 4 giocatori a coppie, prese esatte, scelta manuale combinazioni, Scope e 4 punti standard)
 - **Tressette** (2 o 4 giocatori a coppie, obbligo di seme, punteggio a terzi, 21 o 31 punti)
-- **Durak** (2-4 giocatori, modalità *Podkidnoy* con mazzo francese 36 o 52 carte)
-- **Bisca / Oh Hell** (2-4 giocatori, dichiarazioni prese con regola del mazziere, turni salita/discesa configurabili)
+- **Bisca Trevigiana** (2–4 giocatori, **mazzo da 40 carte trevigiane**, dichiarazioni con regola del mazziere e switch **Asso di Denari / Ori**: *carta più alta* o *carta più bassa*)
+- **Durak** (2–4 giocatori, modalità *Podkidnoy* con mazzo francese da 36 o 52 carte)
 
 ---
 
-## Struttura del Progetto
+## Architettura
 
 ```text
 bisca-online/
-├── Dockerfile              # Build container di produzione per Google Cloud Run / qualsiasi host Docker
-├── render.yaml             # Blueprint opzionale per deploy 1-click su Render
-├── shared/                 # Tipi TypeScript, mazzi (40 trevigiane, 36/52 francesi), protocollo Socket.io
-├── server/                 # Node.js + Express + Socket.io + motori di gioco lato server
-│   └── src/
-│       ├── engine/         # BaseGameEngine, Briscola, Scopa, Tressette, Durak, Bisca, GameFactory
-│       ├── rooms/          # RoomManager (stanze private, riconnessione automatica, bot, signaling WebRTC)
-│       └── __tests__/      # Test automatici Vitest su tutti e 5 i giochi + Socket.io reconnect
-└── mobile/                 # App Android/iOS standalone (auto-contenuta per EAS Build)
-    ├── packages/shared/    # Copia vendored di @bisca/shared (sincronizzabile con `npm run sync:shared`)
-    ├── app/                # Schermate Expo Router (index.tsx, room/[code].tsx)
-    ├── src/
-    │   ├── components/     # Carte SVG Trevigiane/Francesi, Tavolo verde, Lobby, Modali
-    │   ├── hooks/          # useSocket (cloud HTTPS + auto-reconnect), useWebRTC, useSoundAndHaptics (expo-audio)
-    │   └── theme/          # Design tokens tavolo verde scuro & ottone
-    ├── app.json            # Permessi fotocamera/microfono, deep link biscaonline://, plugin WebRTC/expo-audio
-    ├── eas.json            # Profilo `preview` configurato per generare un `.apk` installabile direttamente
-    └── .npmrc              # legacy-peer-deps=true per compatibilità npm su EAS Build
+├── .github/workflows/
+│   └── build-apk.yml       # Build automatica APK Android ad ogni push (usa ANDROID_HOME di ubuntu-latest)
+├── shared/src/             # Core condiviso puro TypeScript (sincronizzato in mobile/packages/shared/src)
+│   ├── engine/             # BaseGameEngine, Briscola, Scopa, Tressette, Durak, Bisca, GameFactory
+│   ├── ai/                 # CardTracker (deduzione semi mancanti/carte uscite) & BotBrain (3 livelli + ISMCTS)
+│   ├── deck.ts             # Mazzi 40 trevigiane, 36/52 francesi
+│   └── types.ts            # Tipi condivisi, regole Bisca, BotDifficulty, messaggi P2P DataChannel
+└── mobile/                 # App Android/iOS 100% client-side (zero dipendenze da Socket.io / server)
+    ├── packages/shared/    # Copia vendored sincronizzata con `npm run sync:shared`
+    ├── app/                # Schermate Expo Router: index.tsx (Home Quick Play + P2P), room/[code].tsx
+    └── src/
+        ├── p2p/            # LocalRoomController (Host), SignalingClient (handshake WebRTC), useP2PSession
+        ├── components/     # Carte SVG Trevigiane/Francesi, FeltBackground, PlayerSeat, RoomLobby, GameTable
+        ├── hooks/          # useSoundAndHaptics (expo-audio + expo-haptics)
+        └── theme/          # Design system "Circolo Italiano Moderno" + useResponsiveLayout
 ```
+
+*(La cartella `server/` rimane solo come riferimento legacy/host dei test Vitest; l'app mobile non la utilizza né richiede alcun backend esterno.)*
 
 ---
 
-## Installazione Standalone Android (`.apk` Cloud — senza PC locale né Expo Go)
+## Modalità Offline & Multiplayer P2P
 
-Il progetto è già configurato perché l'app non punti mai a `localhost` o a IP locali e perché `mobile/` sia completamente auto-contenuta durante la build cloud EAS.
-
-### 1. Pubblica il backend Socket.io online (URL HTTPS pubblico)
-
-- **Google Cloud Run (consigliato con `Dockerfile` incluso):** deploy diretto del container su porta `8080`, con supporto HTTPS/WSS nativo per Socket.io.
-- **Render (alternativa con `render.yaml`):** importa il repository su Render come *Blueprint* e ottieni un URL pubblico `https://...onrender.com`.
-
-Verifica il backend aprendo `https://<TUO-URL-CLOUD>/health`.
-
-### 2. Genera il file `.apk` installabile con EAS Build
-
-Il profilo **`preview`** in `mobile/eas.json` è configurato con `"distribution": "internal"` e `"android": { "buildType": "apk" }` (non `.aab`).
-
-1. Crea un account gratuito su [expo.dev](https://expo.dev).
-2. Inserisci l'URL HTTPS pubblico del backend in `mobile/eas.json` sotto `build.preview.env.EXPO_PUBLIC_SERVER_URL`.
-   *(In alternativa puoi anche inserirlo o aggiornarlo in qualsiasi momento direttamente dentro l'app toccando l'icona del server nella schermata Home.)*
-3. *(Opzionale per videochiamate 4G/5G sotto doppio NAT)* Aggiungi in `eas.json` -> `env`:
-   - `EXPO_PUBLIC_TURN_URL`
-   - `EXPO_PUBLIC_TURN_USERNAME`
-   - `EXPO_PUBLIC_TURN_PASSWORD`
-4. Lancia la build cloud dell'`.apk`:
-   ```bash
-   cd mobile
-   npm install -g eas-cli
-   eas login
-   eas build -p android --profile preview
-   ```
-5. Al termine della build, EAS fornisce un **link diretto e QR code** per scaricare e installare l'`.apk` su qualsiasi smartphone Android.
+- **Offline immediato (Bot locali):** dalla Home puoi scegliere gioco, numero giocatori (2–4), difficoltà bot e regola Asso di Denari (per Bisca) e premere **Gioca Subito**, senza connessione internet.
+- **Multiplayer tra telefoni (Senza Server):** un telefono crea la stanza (**Host**, gestisce lo stato autoritativo in locale con `LocalRoomController` e può mescolare amici + bot con difficoltà personalizzate per singolo seat); gli amici inseriscono il codice a 5 caratteri ed entrano via **WebRTC DataChannel** diretto.
+  - Il signaling iniziale (`OFFER`/`ANSWER` non-trickle) usa il canale pubblico gratuito `ntfy.sh` solo per lo scambio dei due pacchetti SDP; poi tutto il gioco e audio/video viaggiano P2P tra i dispositivi.
 
 ---
 
-## Sviluppo e Test del Backend
+## Livelli dei Bot
 
-Dalla root `bisca-online`:
+Ogni bot può essere impostato singolarmente nella lobby:
+1. **Principiante:** rispetta sempre le regole legali, ma sceglie mosse quasi casuali.
+2. **Intermedio:** tattica di base immediata senza tenere memoria del mazzo (protegge briscole/carichi, calcola la regola dell'Asso di Denari a Bisca, fa chiamate realistiche).
+3. **Esperto (Pro):** utilizza **`CardTracker`** (traccia tutte le carte uscite, carte sul tavolo, briscola in fondo al mazzo, pescate scoperte a Tressette 2p, carte raccolte a Durak e **semi mancanti dedotti** quando un avversario non risponde) abbinato a **`BotBrain`** con **ISMCTS / determinizzazioni multiple asincrone** (budget max ~520 ms, yield ogni 10 iterazioni per mantenere fluida la UI Android, valutazione robusta `80% media + 20% coda peggiore`).
 
-```bash
-npm install
-npm run build:server
-npm test
-```
+---
 
-Se modifichi i tipi in `shared/src/`, sincronizza la copia vendored dentro `mobile/` prima di lanciare una nuova build APK:
+## Build APK Android (Automatica su GitHub Actions)
+
+Ogni push su `main` attiva [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) che:
+1. Sincronizza `shared/src/` in `mobile/packages/shared/src/`.
+2. Esegue `npx expo prebuild --platform android --clean` e `./gradlew assembleRelease` usando Java 17 e l'`ANDROID_HOME` preinstallato su `ubuntu-latest`.
+3. Carica `bisca-online.apk` come Artifact e aggiorna automaticamente la Release rolling **`latest-apk`**:
+   - Download diretto ultimo APK: `https://github.com/NicolaDalCin/bisca/releases/download/latest-apk/bisca-online.apk`
+
+---
+
+## Verifica e Test
+
+Dalla root del repository:
 
 ```bash
 npm run sync:shared
+npm run build:shared
+npm test
+cd mobile && npm run typecheck && npx expo-doctor
 ```
-
----
-
-## Opzionale: Sviluppo Locale su Emulatore / Dev Client
-
-Se in futuro vuoi modificare il codice in locale:
-- Backend: `npm run dev:server` (ascolta su `http://0.0.0.0:4000`, health check `/health`).
-- App mobile: `cd mobile && npm install && npx expo start --dev-client` (per WebRTC nativo) oppure `npx expo start` (senza video nativo in Expo Go).

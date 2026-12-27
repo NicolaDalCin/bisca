@@ -1,52 +1,61 @@
 export const COLORS = {
-  // Deep Italian bar-da-paese felt palette (dark mode default)
+  // Deep "Circolo Italiano Moderno" canvas & layered surfaces
   bgOuter: '#06110C',
-  bgSurface: '#0B1D15',
-  bgCard: '#10271D',
-  bgElevated: '#163326',
-  feltDeep: '#092B1D',
-  feltMid: '#0E3F2B',
-  feltHighlight: '#145238',
-  feltRail: '#261710',
-  feltRailAccent: '#3D251A',
+  bgSurface: '#0A1A13',
+  bgCard: '#10241B',
+  bgElevated: '#173226',
 
-  // Warm brass / gold accents (classic Italian tavern trim)
-  gold: '#E2B456',
-  goldDim: '#B28836',
-  goldSoft: 'rgba(226, 180, 86, 0.16)',
+  // Felt table & walnut rail
+  feltDeep: '#092B1C',
+  feltMid: '#0F422D',
+  feltHighlight: '#175B3F',
+  feltRail: '#2B1A11',
+  feltRailInner: '#4A2F20',
+
+  // Aged antique brass accents
+  gold: '#E3B65B',
+  goldBright: '#F1CB78',
+  goldDim: '#AE8434',
+  goldSoft: 'rgba(227, 182, 91, 0.14)',
 
   // Semantic colors
-  textPrimary: '#F3F7F4',
-  textSecondary: '#A8BEB2',
-  textMuted: '#6D8579',
-  borderSubtle: 'rgba(255, 255, 255, 0.08)',
-  borderStrong: 'rgba(226, 180, 86, 0.38)',
+  textPrimary: '#F4F7F4',
+  textSecondary: '#AFC3B8',
+  textMuted: '#738C7F',
+  borderSubtle: 'rgba(244, 247, 244, 0.09)',
+  borderStrong: 'rgba(227, 182, 91, 0.42)',
 
-  danger: '#E15252',
-  dangerSoft: 'rgba(225, 82, 82, 0.18)',
+  danger: '#E05555',
+  dangerSoft: 'rgba(224, 85, 85, 0.16)',
   success: '#34D399',
-  successSoft: 'rgba(52, 211, 153, 0.16)',
-  info: '#38BDF8',
+  successSoft: 'rgba(52, 211, 153, 0.15)',
+  info: '#4CB6E8',
+  infoSoft: 'rgba(76, 182, 232, 0.14)',
 
-  // Playing card surface
-  cardPaper: '#FAF6EC',
-  cardPaperBorder: '#DDD4BE',
-  cardInkDark: '#1C2220',
-  cardInkRed: '#C02B2B',
-  cardInkGold: '#C68A1E',
-  cardInkBlue: '#1D4F7A',
-  cardBackBg: '#173A2C',
-  cardBackPattern: '#D9AE57',
+  // Bot difficulty semantic tints
+  botEasy: '#34D399',
+  botMedium: '#E3B65B',
+  botExpert: '#F06A52',
+
+  // Playing card ivory paper stock
+  cardPaper: '#FBF7EE',
+  cardPaperBorder: '#D8CEB6',
+  cardInkDark: '#1A211E',
+  cardInkRed: '#BC2828',
+  cardInkGold: '#B87E14',
+  cardInkBlue: '#1B5282',
+  cardBackBg: '#16382A',
+  cardBackPattern: '#DDB45F',
 };
 
 export const AVATAR_COLORS = [
-  '#059669',
-  '#D97706',
-  '#DC2626',
-  '#0284C7',
-  '#0D9488',
+  '#0F766E',
   '#B45309',
-  '#BE123C',
+  '#B91C1C',
+  '#0369A1',
+  '#15803D',
+  '#9A3412',
+  '#9F1239',
   '#1D4ED8',
 ];
 
@@ -55,7 +64,8 @@ export const AVATAR_ICONS = ['♠', '♦', '♣', '♥', '★', '♛', '☀', '�
 export const RADIUS = {
   sm: 8,
   md: 12,
-  lg: 18,
-  xl: 24,
+  lg: 16,
+  xl: 22,
+  xxl: 28,
   full: 9999,
 };

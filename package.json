@@ -14,7 +14,7 @@
     "build:server": "npm run build --workspace=shared && npm run build --workspace=server",
     "test": "npm run test --workspace=server",
     "start:server": "npm run start --workspace=server",
-    "sync:shared": "cp -r shared/src/* mobile/packages/shared/src/"
+    "sync:shared": "rm -rf mobile/packages/shared/src && cp -r shared/src mobile/packages/shared/src"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

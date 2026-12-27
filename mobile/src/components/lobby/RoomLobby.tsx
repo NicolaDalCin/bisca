@@ -9,17 +9,30 @@ import {
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
-import { DeckStyle, GameType, RoomPublicState, RoomSettings } from '@bisca/shared';
+import {
+  BiscaAssoDenariRule,
+  BOT_DIFFICULTY_LABELS,
+  BotDifficulty,
+  DeckStyle,
+  GameType,
+  RoomPublicState,
+  RoomSettings,
+} from '@bisca/shared';
 import { GAME_LIST, GAMES_META } from '../../lib/gameRules';
+import { P2PStatus } from '../../p2p/useP2PSession';
 import { COLORS, RADIUS } from '../../theme/tokens';
+import { useResponsiveLayout } from '../../theme/useResponsiveLayout';
 
 interface RoomLobbyProps {
   room: RoomPublicState;
   myPlayerId: string;
+  p2pStatus: P2PStatus;
+  connectedPeersCount: number;
   deckStyle: DeckStyle;
   onChangeDeckStyle: (style: DeckStyle) => void;
   onUpdateSettings: (settings: RoomSettings) => void;
-  onAddBot: () => void;
+  onAddBot: (difficulty?: BotDifficulty) => void;
+  onSetBotDifficulty: (botId: string, difficulty: BotDifficulty) => void;
   onRemoveBot: (botId: string) => void;
   onStartGame: () => void;
   onLeave: () => void;
@@ -29,13 +42,43 @@ interface RoomLobbyProps {
   onToggleVideo: () => void;
 }
 
+const DIFFICULTIES: BotDifficulty[] = ['easy', 'medium', 'expert'];
+
+function getDiffAccent(diff: BotDifficulty): string {
+  if (diff === 'expert') return COLORS.botExpert;
+  if (diff === 'easy') return COLORS.botEasy;
+  return COLORS.botMedium;
+}
+
+function getStatusInfo(status: P2PStatus, peerCount: number): { label: string; color: string } {
+  switch (status) {
+    case 'connected-p2p':
+      return {
+        label: peerCount > 0 ? `P2P Connesso (${peerCount})` : 'P2P Connesso',
+        color: COLORS.success,
+      };
+    case 'signaling-online':
+      return { label: 'P2P Pronto per amici', color: COLORS.info };
+    case 'connecting-host':
+      return { label: 'Connessione Host...', color: COLORS.gold };
+    case 'reconnecting':
+      return { label: 'Riconnessione P2P...', color: COLORS.danger };
+    case 'offline-ready':
+    default:
+      return { label: 'Pronto Offline (Host)', color: COLORS.gold };
+  }
+}
+
 export const RoomLobby: React.FC<RoomLobbyProps> = ({
   room,
   myPlayerId,
+  p2pStatus,
+  connectedPeersCount,
   deckStyle,
   onChangeDeckStyle,
   onUpdateSettings,
   onAddBot,
+  onSetBotDifficulty,
   onRemoveBot,
   onStartGame,
   onLeave,
@@ -45,11 +88,14 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
   onToggleVideo,
 }) => {
   const [copied, setCopied] = useState(false);
+  const { isLandscape } = useResponsiveLayout();
   const isHost = room.hostId === myPlayerId;
   const activeMeta = GAMES_META[room.settings.gameType];
   const { variants } = room.settings;
+  const statusInfo = getStatusInfo(p2pStatus, connectedPeersCount);
 
   const canStart = activeMeta.allowedCounts.includes(room.players.length as 2 | 3 | 4);
+  const assoRule: BiscaAssoDenariRule = variants.biscaAssoDenariRule ?? 'highest';
 
   const handleCopyCode = async () => {
     await Clipboard.setStringAsync(room.code);
@@ -61,7 +107,7 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
     const deepLink = `biscaonline://room/${room.code}`;
     try {
       await Share.share({
-        message: `Unisciti al mio tavolo di ${activeMeta.title} su Bisca Online! Codice stanza: ${room.code}\n${deepLink}`,
+        message: `Vieni al mio tavolo di ${activeMeta.title} su Bisca Online! Codice stanza P2P: ${room.code}\n${deepLink}`,
       });
     } catch {
       // cancelled
@@ -79,7 +125,6 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
       gameType,
       variants: { ...variants, maxPlayers: nextMax },
     });
-    // Auto-switch deck visual style when selecting Durak vs Italian games
     onChangeDeckStyle(meta.defaultDeckStyle);
   };
 
@@ -91,114 +136,128 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
     });
   };
 
-  return (
-    <ScrollView
-      style={styles.root}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* Top Room Code Banner */}
-      <View style={styles.topRow}>
-        <Pressable onPress={onLeave} style={styles.iconPill}>
-          <Ionicons name="arrow-back" size={18} color={COLORS.textPrimary} />
-          <Text style={styles.iconPillText}>Esci</Text>
-        </Pressable>
-
-        <View style={styles.mediaQuickRow}>
-          <Pressable
-            onPress={onToggleAudio}
-            style={[styles.mediaBtn, audioEnabled && styles.mediaBtnOn]}
-          >
-            <Ionicons
-              name={audioEnabled ? 'mic' : 'mic-off'}
-              size={17}
-              color={audioEnabled ? '#042214' : COLORS.textSecondary}
-            />
-          </Pressable>
-          <Pressable
-            onPress={onToggleVideo}
-            style={[styles.mediaBtn, videoEnabled && styles.mediaBtnOn]}
-          >
-            <Ionicons
-              name={videoEnabled ? 'videocam' : 'videocam-off'}
-              size={17}
-              color={videoEnabled ? '#042214' : COLORS.textSecondary}
-            />
-          </Pressable>
-        </View>
-      </View>
-
-      {/* Invite Card */}
+  const leftColumn = (
+    <View style={styles.colStack}>
+      {/* Room Code Card */}
       <View style={styles.codeCard}>
-        <Text style={styles.codeEyebrow}>CODICE STANZA PRIVATA</Text>
+        <View style={styles.codeHeaderRow}>
+          <Text style={styles.codeEyebrow}>STANZA P2P</Text>
+          <View style={styles.statusTag}>
+            <View style={[styles.statusDot, { backgroundColor: statusInfo.color }]} />
+            <Text style={[styles.statusText, { color: statusInfo.color }]}>
+              {statusInfo.label}
+            </Text>
+          </View>
+        </View>
         <Text style={styles.codeBig}>{room.code}</Text>
         <View style={styles.codeActions}>
           <Pressable style={styles.codeBtn} onPress={handleCopyCode}>
             <Ionicons
               name={copied ? 'checkmark' : 'copy-outline'}
-              size={15}
+              size={14}
               color={COLORS.gold}
             />
             <Text style={styles.codeBtnText}>
-              {copied ? 'Copiato!' : 'Copia codice'}
+              {copied ? 'Copiato' : 'Copia'}
             </Text>
           </Pressable>
           <Pressable style={styles.codeBtn} onPress={handleShareInvite}>
-            <Ionicons name="share-social-outline" size={15} color={COLORS.gold} />
-            <Text style={styles.codeBtnText}>Invita amici</Text>
+            <Ionicons name="share-social-outline" size={14} color={COLORS.gold} />
+            <Text style={styles.codeBtnText}>Invita</Text>
           </Pressable>
         </View>
       </View>
 
-      {/* Players at Table */}
+      {/* Players & Bots with per-bot difficulty selector */}
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>
-            Al Tavolo ({room.players.length}/{variants.maxPlayers})
+            Tavolo ({room.players.length}/{variants.maxPlayers})
           </Text>
           {isHost && room.players.length < variants.maxPlayers && (
-            <Pressable style={styles.addBotBtn} onPress={onAddBot}>
-              <Ionicons name="hardware-chip-outline" size={14} color={COLORS.gold} />
-              <Text style={styles.addBotText}>+ Aggiungi Bot</Text>
+            <Pressable style={styles.addBotBtn} onPress={() => onAddBot()}>
+              <Ionicons name="add" size={15} color="#1A1405" />
+              <Text style={styles.addBotText}>Bot</Text>
             </Pressable>
           )}
         </View>
 
-        <View style={styles.playersGrid}>
-          {room.players.map((p) => (
-            <View key={p.id} style={styles.playerChip}>
-              <View style={[styles.playerAvatar, { backgroundColor: p.avatarColor }]}>
-                <Text style={styles.playerAvatarText}>{p.avatarIcon}</Text>
+        <View style={styles.playersCol}>
+          {room.players.map((p) => {
+            const currentDiff: BotDifficulty = p.botDifficulty ?? 'medium';
+            return (
+              <View key={p.id} style={styles.playerCard}>
+                <View style={styles.playerTopRow}>
+                  <View style={[styles.playerAvatar, { backgroundColor: p.avatarColor }]}>
+                    <Text style={styles.playerAvatarText}>{p.avatarIcon}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.playerName} numberOfLines={1}>
+                      {p.nickname}
+                      {p.id === myPlayerId ? ' (Tu)' : ''}
+                    </Text>
+                    <Text style={styles.playerMeta}>
+                      {p.isHost
+                        ? 'Host'
+                        : p.isBot
+                          ? BOT_DIFFICULTY_LABELS[currentDiff].description
+                          : p.connected
+                            ? 'Amico connesso'
+                            : 'Riconnessione...'}
+                      {p.team !== undefined ? ` · Sq. ${p.team + 1}` : ''}
+                    </Text>
+                  </View>
+                  {isHost && p.isBot && (
+                    <Pressable onPress={() => onRemoveBot(p.id)} hitSlop={8}>
+                      <Ionicons name="close-circle" size={20} color={COLORS.textMuted} />
+                    </Pressable>
+                  )}
+                </View>
+
+                {isHost && p.isBot && (
+                  <View style={styles.diffSegment}>
+                    {DIFFICULTIES.map((diff) => {
+                      const active = currentDiff === diff;
+                      const accent = getDiffAccent(diff);
+                      return (
+                        <Pressable
+                          key={diff}
+                          onPress={() => onSetBotDifficulty(p.id, diff)}
+                          style={[
+                            styles.diffBtn,
+                            active && {
+                              backgroundColor: `${accent}26`,
+                              borderColor: accent,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.diffBtnText,
+                              active && { color: accent },
+                            ]}
+                          >
+                            {BOT_DIFFICULTY_LABELS[diff].label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.playerName} numberOfLines={1}>
-                  {p.nickname} {p.id === myPlayerId ? '(Tu)' : ''}
-                </Text>
-                <Text style={styles.playerMeta}>
-                  {p.isHost
-                    ? 'Host'
-                    : p.isBot
-                      ? 'Bot IA'
-                      : p.connected
-                        ? 'Pronto'
-                        : 'Offline'}
-                  {p.team !== undefined ? ` · Squadra ${p.team + 1}` : ''}
-                </Text>
-              </View>
-              {isHost && p.isBot && (
-                <Pressable onPress={() => onRemoveBot(p.id)} hitSlop={8}>
-                  <Ionicons name="close-circle" size={20} color={COLORS.textMuted} />
-                </Pressable>
-              )}
-            </View>
-          ))}
+            );
+          })}
         </View>
       </View>
+    </View>
+  );
 
+  const rightColumn = (
+    <View style={styles.colStack}>
       {/* Game Selector */}
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Scegli il Gioco</Text>
-        <View style={styles.gamesCol}>
+        <Text style={styles.sectionTitle}>Gioco</Text>
+        <View style={styles.gamesGrid}>
           {GAME_LIST.map((g) => {
             const active = room.settings.gameType === g.id;
             return (
@@ -206,28 +265,24 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
                 key={g.id}
                 disabled={!isHost}
                 onPress={() => selectGame(g.id)}
-                style={[styles.gameOption, active && styles.gameOptionActive]}
+                style={[styles.gamePill, active && styles.gamePillActive]}
               >
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.gameTitle, active && { color: COLORS.gold }]}>
-                    {g.title}
-                  </Text>
-                  <Text style={styles.gameSubtitle}>{g.subtitle}</Text>
-                </View>
-                <Text style={styles.gamePlayersTag}>{g.playersLabel}</Text>
+                <Text style={[styles.gamePillTitle, active && { color: COLORS.gold }]}>
+                  {g.shortTitle}
+                </Text>
+                <Text style={styles.gamePillSub}>{g.playersLabel}</Text>
               </Pressable>
             );
           })}
         </View>
       </View>
 
-      {/* Variants & Deck Style */}
+      {/* Variants */}
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Opzioni e Varianti</Text>
+        <Text style={styles.sectionTitle}>Regole e Varianti</Text>
 
-        {/* Max Players */}
         <View style={styles.optionBlock}>
-          <Text style={styles.optionLabel}>Numero Giocatori</Text>
+          <Text style={styles.optionLabel}>Giocatori</Text>
           <View style={styles.pillRow}>
             {activeMeta.allowedCounts.map((count) => (
               <Pressable
@@ -245,17 +300,20 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
                     variants.maxPlayers === count && styles.choicePillTextActive,
                   ]}
                 >
-                  {count} {count === 4 && ['briscola', 'scopa', 'tressette'].includes(room.settings.gameType) ? '(2v2)' : ''}
+                  {count}{' '}
+                  {count === 4 &&
+                  ['briscola', 'scopa', 'tressette'].includes(room.settings.gameType)
+                    ? '(2v2)'
+                    : ''}
                 </Text>
               </Pressable>
             ))}
           </View>
         </View>
 
-        {/* Game-specific variant controls */}
         {room.settings.gameType === 'briscola' && (
           <View style={styles.optionBlock}>
-            <Text style={styles.optionLabel}>Formato Briscola</Text>
+            <Text style={styles.optionLabel}>Formato</Text>
             <View style={styles.pillRow}>
               {([1, 3] as const).map((bo) => (
                 <Pressable
@@ -283,7 +341,7 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
 
         {room.settings.gameType === 'scopa' && (
           <View style={styles.optionBlock}>
-            <Text style={styles.optionLabel}>Punteggio Vittoria Scopa</Text>
+            <Text style={styles.optionLabel}>Punteggio Vittoria</Text>
             <View style={styles.pillRow}>
               {([11, 21] as const).map((target) => (
                 <Pressable
@@ -298,7 +356,8 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
                   <Text
                     style={[
                       styles.choicePillText,
-                      (variants.scopaTargetScore ?? 11) === target && styles.choicePillTextActive,
+                      (variants.scopaTargetScore ?? 11) === target &&
+                        styles.choicePillTextActive,
                     ]}
                   >
                     {target} punti
@@ -311,7 +370,7 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
 
         {room.settings.gameType === 'tressette' && (
           <View style={styles.optionBlock}>
-            <Text style={styles.optionLabel}>Punteggio Vittoria Tressette</Text>
+            <Text style={styles.optionLabel}>Punteggio Vittoria</Text>
             <View style={styles.pillRow}>
               {([21, 31] as const).map((target) => (
                 <Pressable
@@ -320,13 +379,15 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
                   onPress={() => updateVariant({ tressetteTargetScore: target })}
                   style={[
                     styles.choicePill,
-                    (variants.tressetteTargetScore ?? 21) === target && styles.choicePillActive,
+                    (variants.tressetteTargetScore ?? 21) === target &&
+                      styles.choicePillActive,
                   ]}
                 >
                   <Text
                     style={[
                       styles.choicePillText,
-                      (variants.tressetteTargetScore ?? 21) === target && styles.choicePillTextActive,
+                      (variants.tressetteTargetScore ?? 21) === target &&
+                        styles.choicePillTextActive,
                     ]}
                   >
                     {target} punti
@@ -339,7 +400,7 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
 
         {room.settings.gameType === 'durak' && (
           <View style={styles.optionBlock}>
-            <Text style={styles.optionLabel}>Mazzo Durak</Text>
+            <Text style={styles.optionLabel}>Mazzo Francese</Text>
             <View style={styles.pillRow}>
               {([36, 52] as const).map((sz) => (
                 <Pressable
@@ -368,6 +429,48 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
         {room.settings.gameType === 'bisca' && (
           <>
             <View style={styles.optionBlock}>
+              <Text style={styles.optionLabel}>Regola Asso di Denari (Ori)</Text>
+              <View style={styles.assoSwitchRow}>
+                <Pressable
+                  disabled={!isHost}
+                  onPress={() => updateVariant({ biscaAssoDenariRule: 'highest' })}
+                  style={[
+                    styles.assoBtn,
+                    assoRule === 'highest' && styles.assoBtnHighActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.assoBtnTitle,
+                      assoRule === 'highest' && { color: COLORS.gold },
+                    ]}
+                  >
+                    Più alta
+                  </Text>
+                  <Text style={styles.assoBtnSub}>Batte tutto</Text>
+                </Pressable>
+                <Pressable
+                  disabled={!isHost}
+                  onPress={() => updateVariant({ biscaAssoDenariRule: 'lowest' })}
+                  style={[
+                    styles.assoBtn,
+                    assoRule === 'lowest' && styles.assoBtnLowActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.assoBtnTitle,
+                      assoRule === 'lowest' && { color: '#FCA5A5' },
+                    ]}
+                  >
+                    Più bassa
+                  </Text>
+                  <Text style={styles.assoBtnSub}>Perde da tutto</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={styles.optionBlock}>
               <Text style={styles.optionLabel}>Carte Massime per Mano</Text>
               <View style={styles.pillRow}>
                 {[5, 7, 9].map((maxC) => (
@@ -392,6 +495,7 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
                 ))}
               </View>
             </View>
+
             <View style={styles.optionBlock}>
               <Text style={styles.optionLabel}>Struttura Turni</Text>
               <View style={styles.pillRow}>
@@ -407,7 +511,8 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
                     onPress={() => updateVariant({ biscaPattern: pat.id })}
                     style={[
                       styles.choicePill,
-                      (variants.biscaPattern ?? 'up-down') === pat.id && styles.choicePillActive,
+                      (variants.biscaPattern ?? 'up-down') === pat.id &&
+                        styles.choicePillActive,
                     ]}
                   >
                     <Text
@@ -426,14 +531,13 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
           </>
         )}
 
-        {/* Visual Deck Style Switcher (personal preference) */}
         <View style={styles.optionBlock}>
           <Text style={styles.optionLabel}>Stile Carte (personale)</Text>
           <View style={styles.pillRow}>
             {(
               [
-                { id: 'trevigiane', label: 'Trevigiane (Coppe/Denari)' },
-                { id: 'francesi', label: 'Francesi (♥ ♦ ♣ ♠)' },
+                { id: 'trevigiane', label: 'Trevigiane' },
+                { id: 'francesi', label: 'Francesi' },
               ] as const
             ).map((ds) => (
               <Pressable
@@ -455,29 +559,77 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
         </View>
       </View>
 
-      {/* Start Button */}
-      <View style={styles.footer}>
-        {isHost ? (
+      {/* Start CTA */}
+      {isHost ? (
+        <Pressable
+          onPress={onStartGame}
+          disabled={!canStart}
+          style={[styles.startBtn, !canStart && styles.startBtnDisabled]}
+        >
+          <Ionicons name="play" size={18} color="#1A1405" />
+          <Text style={styles.startBtnText}>
+            {canStart
+              ? `Inizia ${activeMeta.shortTitle}`
+              : `Servono ${activeMeta.playersLabel}`}
+          </Text>
+        </Pressable>
+      ) : (
+        <View style={styles.waitingBox}>
+          <Text style={styles.waitingText}>
+            In attesa che l’Host avvii {activeMeta.shortTitle}...
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+
+  return (
+    <ScrollView
+      style={styles.root}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.topRow}>
+        <Pressable onPress={onLeave} style={styles.iconPill}>
+          <Ionicons name="chevron-back" size={18} color={COLORS.textPrimary} />
+          <Text style={styles.iconPillText}>Home</Text>
+        </Pressable>
+
+        <View style={styles.mediaQuickRow}>
           <Pressable
-            onPress={onStartGame}
-            disabled={!canStart}
-            style={[styles.startBtn, !canStart && styles.startBtnDisabled]}
+            onPress={onToggleAudio}
+            style={[styles.mediaBtn, audioEnabled && styles.mediaBtnOn]}
           >
-            <Ionicons name="play" size={18} color="#1A1405" />
-            <Text style={styles.startBtnText}>
-              {canStart
-                ? `Inizia ${activeMeta.title}`
-                : `Servono ${activeMeta.playersLabel} giocatori`}
-            </Text>
+            <Ionicons
+              name={audioEnabled ? 'mic' : 'mic-off'}
+              size={17}
+              color={audioEnabled ? '#042214' : COLORS.textSecondary}
+            />
           </Pressable>
-        ) : (
-          <View style={styles.waitingBox}>
-            <Text style={styles.waitingText}>
-              In attesa che l’host avvii {activeMeta.title}...
-            </Text>
-          </View>
-        )}
+          <Pressable
+            onPress={onToggleVideo}
+            style={[styles.mediaBtn, videoEnabled && styles.mediaBtnOn]}
+          >
+            <Ionicons
+              name={videoEnabled ? 'videocam' : 'videocam-off'}
+              size={17}
+              color={videoEnabled ? '#042214' : COLORS.textSecondary}
+            />
+          </Pressable>
+        </View>
       </View>
+
+      {isLandscape ? (
+        <View style={styles.landscapeGrid}>
+          <View style={styles.landscapeCol}>{leftColumn}</View>
+          <View style={styles.landscapeCol}>{rightColumn}</View>
+        </View>
+      ) : (
+        <View style={styles.portraitStack}>
+          {leftColumn}
+          {rightColumn}
+        </View>
+      )}
     </ScrollView>
   );
 };
@@ -488,9 +640,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bgOuter,
   },
   content: {
-    padding: 16,
-    paddingBottom: 36,
-    gap: 16,
+    padding: 14,
+    paddingBottom: 32,
+    gap: 12,
   },
   topRow: {
     flexDirection: 'row',
@@ -500,9 +652,9 @@ const styles = StyleSheet.create({
   iconPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 7,
     borderRadius: RADIUS.full,
     backgroundColor: COLORS.bgCard,
     borderWidth: 1,
@@ -518,9 +670,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   mediaBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: COLORS.bgCard,
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
@@ -531,38 +683,77 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.success,
     borderColor: COLORS.success,
   },
+  portraitStack: {
+    gap: 12,
+  },
+  landscapeGrid: {
+    flexDirection: 'row',
+    gap: 12,
+    alignItems: 'flex-start',
+  },
+  landscapeCol: {
+    flex: 1,
+  },
+  colStack: {
+    gap: 12,
+  },
   codeCard: {
     backgroundColor: COLORS.feltDeep,
     borderRadius: RADIUS.xl,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: COLORS.borderStrong,
-    padding: 18,
+    padding: 14,
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
+  },
+  codeHeaderRow: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   codeEyebrow: {
     color: COLORS.textSecondary,
-    fontSize: 11,
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 1.4,
+  },
+  statusTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(6, 17, 12, 0.55)',
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  statusText: {
+    fontSize: 10.5,
     fontWeight: '700',
-    letterSpacing: 1.6,
   },
   codeBig: {
     color: COLORS.gold,
-    fontSize: 36,
+    fontSize: 34,
     fontWeight: '900',
-    letterSpacing: 6,
+    letterSpacing: 7,
+    marginVertical: 2,
   },
   codeActions: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 6,
+    marginTop: 2,
   },
   codeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 7,
     borderRadius: RADIUS.full,
     backgroundColor: 'rgba(6, 17, 12, 0.65)',
     borderWidth: 1,
@@ -570,7 +761,7 @@ const styles = StyleSheet.create({
   },
   codeBtnText: {
     color: COLORS.gold,
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '700',
   },
   section: {
@@ -578,7 +769,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.lg,
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
-    padding: 14,
+    padding: 13,
     gap: 10,
   },
   sectionHeader: {
@@ -588,95 +779,115 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     color: COLORS.textPrimary,
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '800',
   },
   addBotBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
+    gap: 3,
+    paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.goldSoft,
+    backgroundColor: COLORS.gold,
   },
   addBotText: {
-    color: COLORS.gold,
+    color: '#1A1405',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
   },
-  playersGrid: {
+  playersCol: {
     gap: 8,
   },
-  playerChip: {
+  playerCard: {
+    backgroundColor: COLORS.bgCard,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    padding: 10,
+    gap: 8,
+  },
+  playerTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    padding: 10,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.bgCard,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
   },
   playerAvatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
   playerAvatarText: {
     color: '#FFF',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
   },
   playerName: {
     color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 13.5,
+    fontWeight: '800',
   },
   playerMeta: {
     color: COLORS.textSecondary,
-    fontSize: 11.5,
+    fontSize: 11,
   },
-  gamesCol: {
+  diffSegment: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  diffBtn: {
+    flex: 1,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    backgroundColor: COLORS.bgSurface,
+    alignItems: 'center',
+  },
+  diffBtnText: {
+    color: COLORS.textSecondary,
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  gamesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
-  gameOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 12,
+  gamePill: {
+    flexGrow: 1,
+    minWidth: '30%',
+    paddingVertical: 10,
+    paddingHorizontal: 10,
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.bgCard,
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
-    gap: 8,
+    alignItems: 'center',
   },
-  gameOptionActive: {
+  gamePillActive: {
     borderColor: COLORS.gold,
     backgroundColor: COLORS.feltMid,
   },
-  gameTitle: {
+  gamePillTitle: {
     color: COLORS.textPrimary,
-    fontSize: 15,
+    fontSize: 13.5,
     fontWeight: '800',
   },
-  gameSubtitle: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    marginTop: 1,
-  },
-  gamePlayersTag: {
+  gamePillSub: {
     color: COLORS.textMuted,
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 1,
   },
   optionBlock: {
     gap: 6,
   },
   optionLabel: {
     color: COLORS.textSecondary,
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
   },
   pillRow: {
@@ -698,14 +909,43 @@ const styles = StyleSheet.create({
   },
   choicePillText: {
     color: COLORS.textSecondary,
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '700',
   },
   choicePillTextActive: {
     color: COLORS.gold,
   },
-  footer: {
-    marginTop: 4,
+  assoSwitchRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  assoBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.bgCard,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    alignItems: 'center',
+  },
+  assoBtnHighActive: {
+    borderColor: COLORS.gold,
+    backgroundColor: COLORS.goldSoft,
+  },
+  assoBtnLowActive: {
+    borderColor: COLORS.danger,
+    backgroundColor: COLORS.dangerSoft,
+  },
+  assoBtnTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  assoBtnSub: {
+    color: COLORS.textSecondary,
+    fontSize: 10.5,
+    marginTop: 1,
   },
   startBtn: {
     flexDirection: 'row',
@@ -721,7 +961,7 @@ const styles = StyleSheet.create({
   },
   startBtnText: {
     color: '#1A1405',
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '900',
   },
   waitingBox: {
@@ -734,7 +974,7 @@ const styles = StyleSheet.create({
   },
   waitingText: {
     color: COLORS.textSecondary,
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: '600',
   },
 });

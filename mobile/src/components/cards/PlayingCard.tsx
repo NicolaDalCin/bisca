@@ -6,7 +6,7 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import Svg, { Pattern, Rect, Path, Defs } from 'react-native-svg';
+import Svg, { Defs, Path, Pattern, Rect } from 'react-native-svg';
 import {
   Card,
   DeckStyle,
@@ -18,11 +18,14 @@ import { CourtCrownBadge, getSuitAccentColor, SuitSymbol } from './SuitSymbols';
 
 export type CardSize = 'xs' | 'sm' | 'md' | 'lg';
 
-const DIMENSIONS: Record<CardSize, { width: number; height: number; font: number; pip: number; center: number }> = {
+const DIMENSIONS: Record<
+  CardSize,
+  { width: number; height: number; font: number; pip: number; center: number }
+> = {
   xs: { width: 38, height: 56, font: 10, pip: 10, center: 18 },
-  sm: { width: 58, height: 86, font: 13, pip: 13, center: 26 },
-  md: { width: 74, height: 110, font: 16, pip: 15, center: 34 },
-  lg: { width: 88, height: 130, font: 18, pip: 17, center: 42 },
+  sm: { width: 56, height: 82, font: 12.5, pip: 12, center: 25 },
+  md: { width: 72, height: 106, font: 15.5, pip: 14, center: 33 },
+  lg: { width: 86, height: 126, font: 18, pip: 16, center: 40 },
 };
 
 interface PlayingCardProps {
@@ -34,6 +37,7 @@ interface PlayingCardProps {
   selected?: boolean;
   highlighted?: boolean;
   dimmed?: boolean;
+  specialBadge?: 'asso-high' | 'asso-low' | 'settebello' | null;
   onPress?: () => void;
   rotated?: boolean;
   enterDelayMs?: number;
@@ -48,6 +52,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
   selected = false,
   highlighted = false,
   dimmed = false,
+  specialBadge = null,
   onPress,
   rotated = false,
   enterDelayMs = 0,
@@ -66,7 +71,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
   if (faceDown || !card) {
     return (
       <Animated.View
-        entering={FadeInUp.delay(enterDelayMs).duration(220)}
+        entering={FadeInUp.delay(enterDelayMs).duration(200)}
         style={[
           styles.cardBase,
           styles.cardBack,
@@ -83,7 +88,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
                   fill="none"
                   stroke={COLORS.cardBackPattern}
                   strokeWidth="0.9"
-                  opacity={0.42}
+                  opacity={0.44}
                 />
               </Pattern>
             </Defs>
@@ -97,7 +102,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
               fill="none"
               stroke={COLORS.cardBackPattern}
               strokeWidth="1.2"
-              opacity={0.75}
+              opacity={0.78}
             />
           </Svg>
         </View>
@@ -108,43 +113,52 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
   const visualSuit = resolveVisualSuit(card.suit, deckStyle);
   const rankLabel = getCardRankLabel(card, deckStyle);
   const accentColor = getSuitAccentColor(visualSuit);
-  const isSettebello = card.suit === 'denari' && card.rank === 7;
+  const isSettebello = specialBadge === 'settebello' || (card.suit === 'denari' && card.rank === 7 && specialBadge === null);
+  const isAssoHigh = specialBadge === 'asso-high';
+  const isAssoLow = specialBadge === 'asso-low';
   const isCourt = ['F', 'C', 'R', 'J', 'Q', 'K'].includes(rankLabel);
+
+  const borderColor = selected
+    ? COLORS.goldBright
+    : isAssoHigh
+      ? COLORS.gold
+      : isAssoLow
+        ? COLORS.danger
+        : highlighted
+          ? COLORS.success
+          : isSettebello
+            ? COLORS.goldDim
+            : COLORS.cardPaperBorder;
 
   const cardBody = (
     <Animated.View
-      entering={FadeInUp.delay(enterDelayMs).duration(220)}
+      entering={FadeInUp.delay(enterDelayMs).duration(200)}
       style={[
         styles.cardBase,
         {
           width: dim.width,
           height: dim.height,
-          borderColor: selected
-            ? COLORS.gold
-            : highlighted
-              ? COLORS.success
-              : isSettebello
-                ? COLORS.goldDim
-                : COLORS.cardPaperBorder,
-          borderWidth: selected || highlighted ? 2.5 : 1.5,
-          opacity: dimmed ? 0.52 : 1,
+          borderColor,
+          borderWidth: selected || highlighted || isAssoHigh || isAssoLow ? 2.4 : 1.4,
+          opacity: dimmed ? 0.48 : 1,
         },
         playable && styles.cardPlayableShadow,
         animatedStyle,
       ]}
     >
-      {/* Inner decorative hairline frame */}
       <View
         style={[
           styles.innerFrame,
           {
-            borderColor: isSettebello
-              ? 'rgba(198, 138, 30, 0.55)'
-              : 'rgba(28, 34, 32, 0.10)',
+            borderColor:
+              isAssoHigh || isSettebello
+                ? 'rgba(184, 126, 20, 0.5)'
+                : isAssoLow
+                  ? 'rgba(188, 40, 40, 0.35)'
+                  : 'rgba(26, 33, 30, 0.09)',
           },
         ]}
       >
-        {/* Top-left corner index */}
         <View style={styles.cornerTopLeft}>
           <Text
             style={[
@@ -157,7 +171,6 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
           <SuitSymbol suit={visualSuit} size={dim.pip} />
         </View>
 
-        {/* Centerpiece emblem */}
         <View style={styles.centerEmblem}>
           {isCourt && size !== 'xs' && (
             <CourtCrownBadge rankLabel={rankLabel} color={accentColor} size={dim.pip + 3} />
@@ -165,7 +178,6 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
           <SuitSymbol suit={visualSuit} size={dim.center} />
         </View>
 
-        {/* Bottom-right inverted corner index */}
         {size !== 'xs' && (
           <View style={styles.cornerBottomRight}>
             <Text
@@ -179,24 +191,40 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
             <SuitSymbol suit={visualSuit} size={dim.pip} />
           </View>
         )}
+
+        {(isAssoHigh || isAssoLow) && size !== 'xs' && (
+          <View
+            style={[
+              styles.specialChip,
+              { backgroundColor: isAssoHigh ? COLORS.gold : COLORS.danger },
+            ]}
+          >
+            <Text
+              style={[
+                styles.specialChipText,
+                { color: isAssoHigh ? '#1A1405' : '#FFF' },
+              ]}
+            >
+              {isAssoHigh ? 'MAX' : 'MIN'}
+            </Text>
+          </View>
+        )}
       </View>
     </Animated.View>
   );
 
-  if (!onPress) {
-    return cardBody;
-  }
+  if (!onPress) return cardBody;
 
   return (
     <Pressable
       onPress={onPress}
       onPressIn={() => {
-        if (playable) scale.value = 0.95;
+        if (playable) scale.value = 0.94;
       }}
       onPressOut={() => {
         scale.value = 1;
       }}
-      disabled={!playable && !onPress}
+      disabled={!playable}
       accessibilityRole="button"
       accessibilityLabel={`${rankLabel} di ${visualSuit}`}
     >
@@ -209,30 +237,29 @@ const styles = StyleSheet.create({
   cardBase: {
     borderRadius: 10,
     backgroundColor: COLORS.cardPaper,
-    padding: 3,
+    padding: 2.5,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
+    shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.34,
-    shadowRadius: 6,
+    shadowRadius: 5,
     elevation: 5,
   },
   cardPlayableShadow: {
     shadowColor: COLORS.gold,
-    shadowOpacity: 0.28,
-    shadowRadius: 8,
-    elevation: 7,
+    shadowOpacity: 0.25,
+    shadowRadius: 7,
+    elevation: 6,
   },
   cardBack: {
     backgroundColor: COLORS.cardBackBg,
     borderWidth: 1.5,
     borderColor: COLORS.goldDim,
-    padding: 3,
   },
   cardBackInner: {
     flex: 1,
     borderRadius: 7,
     overflow: 'hidden',
-    backgroundColor: '#112D21',
+    backgroundColor: '#102A1F',
   },
   innerFrame: {
     flex: 1,
@@ -261,7 +288,20 @@ const styles = StyleSheet.create({
     gap: 1,
   },
   rankText: {
-    fontWeight: '800',
-    letterSpacing: -0.5,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+  },
+  specialChip: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  specialChipText: {
+    fontSize: 7.5,
+    fontWeight: '900',
+    letterSpacing: 0.3,
   },
 });

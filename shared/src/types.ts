@@ -18,6 +18,10 @@ export interface Card {
 
 export type GameType = 'briscola' | 'scopa' | 'tressette' | 'durak' | 'bisca';
 
+export type BotDifficulty = 'easy' | 'medium' | 'expert';
+
+export type BiscaAssoDenariRule = 'highest' | 'lowest';
+
 export interface GameVariants {
   maxPlayers: 2 | 3 | 4;
   briscolaBestOf?: 1 | 3;
@@ -26,6 +30,7 @@ export interface GameVariants {
   durakDeckSize?: 36 | 52;
   biscaMaxCards?: number;
   biscaPattern?: 'up-down' | 'up-only';
+  biscaAssoDenariRule?: BiscaAssoDenariRule;
 }
 
 export interface PlayerMediaState {
@@ -43,6 +48,7 @@ export interface Player {
   connected: boolean;
   isHost: boolean;
   isBot?: boolean;
+  botDifficulty?: BotDifficulty;
   mediaState: PlayerMediaState;
 }
 
@@ -175,7 +181,7 @@ export interface GameSpecificView {
     discardCount: number;
   };
 
-  // Bisca (Oh Hell)
+  // Bisca (Oh Hell / Trevigiana)
   bisca?: {
     cardsThisRound: number;
     roundIndex: number;
@@ -185,6 +191,7 @@ export interface GameSpecificView {
     tricksWon: Record<string, number>;
     forbiddenBid: number | null;
     roundHistory: BiscaRoundResult[];
+    assoDenariRule: BiscaAssoDenariRule;
   };
 }
 
@@ -200,6 +207,7 @@ export interface GameClientView {
   gameType: GameType;
   phase: GamePhase;
   currentTurnPlayerId: string | null;
+  thinkingBotId?: string | null;
   deckCount: number;
   trumpCard: Card | null;
   trumpSuit: Suit | null;
@@ -225,7 +233,7 @@ export type GameAction =
   | { type: 'BISCA_BID'; bid: number }
   | { type: 'NEXT_ROUND' };
 
-// WebRTC Signaling payloads
+// WebRTC Signaling payloads (used by legacy server & P2P media relay)
 export interface WebRTCSignalPayload {
   roomCode: string;
   targetPlayerId: string;
@@ -234,7 +242,47 @@ export interface WebRTCSignalPayload {
   candidate?: RTCIceCandidateInit;
 }
 
-// Socket.io Client -> Server events
+// Serverless P2P DataChannel wire messages (Client -> Host)
+export type P2PClientMessage =
+  | {
+      type: 'join';
+      player: Pick<Player, 'id' | 'nickname' | 'avatarColor' | 'avatarIcon'>;
+    }
+  | { type: 'action'; action: GameAction }
+  | { type: 'media-state'; mediaState: PlayerMediaState }
+  | { type: 'leave' }
+  | {
+      type: 'rtc-signal';
+      targetPlayerId: string;
+      sdp?: RTCSessionDescriptionInit;
+      candidate?: RTCIceCandidateInit;
+    };
+
+// Serverless P2P DataChannel wire messages (Host -> Client)
+export type P2PHostMessage =
+  | { type: 'room-state'; room: RoomPublicState }
+  | { type: 'game-state'; view: GameClientView }
+  | { type: 'error'; message: string }
+  | {
+      type: 'rtc-signal';
+      fromPlayerId: string;
+      sdp?: RTCSessionDescriptionInit;
+      candidate?: RTCIceCandidateInit;
+    }
+  | { type: 'peer-left'; playerId: string };
+
+// Lightweight signaling envelope exchanged over free public signaling relay
+export interface P2PSignalingEnvelope {
+  v: 1;
+  kind: 'offer' | 'answer';
+  fromPeerId: string;
+  toPeerId: string;
+  playerMeta?: Pick<Player, 'id' | 'nickname' | 'avatarColor' | 'avatarIcon'>;
+  sdp: RTCSessionDescriptionInit;
+  ts: number;
+}
+
+// Socket.io Client -> Server events (kept for backward compatibility with server/)
 export interface ClientToServerEvents {
   'room:create': (
     payload: {
