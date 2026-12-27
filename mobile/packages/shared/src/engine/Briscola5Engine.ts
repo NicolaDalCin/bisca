@@ -41,6 +41,20 @@ const BRISCOLA_STRENGTH: Record<number, number> = {
 
 const CALL_RANK_PRIORITY = [1, 3, 10, 9, 8, 7, 6, 5, 4, 2];
 
+const SUIT_LABEL_IT: Record<ItalianSuit, string> = {
+  coppe: 'Coppe',
+  denari: 'Denari',
+  bastoni: 'Bastoni',
+  spade: 'Spade',
+};
+
+interface BotAuctionProfile {
+  bestSuit: ItalianSuit;
+  trueMaxBid: number;
+  bluffCeiling: number;
+  jumpBias: number;
+}
+
 export class Briscola5Engine extends BaseGameEngine {
   private hands: Map<string, Card[]> = new Map();
   private captured: Map<string, Card[]> = new Map();
@@ -49,17 +63,20 @@ export class Briscola5Engine extends BaseGameEngine {
   private lastTrick?: { cards: TrickCard[]; winnerId: string };
   private seenPlayedCards: Set<string> = new Set();
 
-  // Auction & secret partner state
+  // Auction, secret partner & post-trick-1 trump state
   private highestBid = 0;
   private highestBidderId: string | null = null;
   private passedPlayerIds: Set<string> = new Set();
   private playerBids: Map<string, number | 'pass' | null> = new Map();
+  private botProfiles: Map<string, BotAuctionProfile> = new Map();
   private callerId: string | null = null;
   private calledCard: Card | null = null;
   private actualPartnerId: string | null = null;
   private partnerRevealed = false;
   private isSoloCall = false;
   private trumpSuit: Suit | null = null;
+  private trickNumber = 1;
+  private trick2LeaderIndex = 0;
 
   private currentTurnIndex = 0;
   private startingPlayerIndex = 0;
@@ -92,22 +109,27 @@ export class Briscola5Engine extends BaseGameEngine {
     this.highestBidderId = null;
     this.passedPlayerIds.clear();
     this.playerBids.clear();
+    this.botProfiles.clear();
     this.callerId = null;
     this.calledCard = null;
     this.actualPartnerId = null;
     this.partnerRevealed = false;
     this.isSoloCall = false;
     this.trumpSuit = null;
+    this.trickNumber = 1;
+    this.trick2LeaderIndex = 0;
     this.pendingTrickWinnerId = null;
     this.roundBreakdown = undefined;
     this.winnerIds = [];
     this.winnerLabel = undefined;
 
-    // Tutte e 40 le carte distribuite subito: 8 carte a testa per i 5 giocatori
+    // Tutte e 40 le carte distribuite subito: 8 carte a testa
     for (const p of this.players) {
-      this.hands.set(p.id, fullDeck.splice(0, 8));
+      const hand = fullDeck.splice(0, 8);
+      this.hands.set(p.id, hand);
       this.captured.set(p.id, []);
       this.playerBids.set(p.id, null);
+      this.botProfiles.set(p.id, this.buildBotAuctionProfile(hand));
     }
 
     this.currentTurnIndex = this.startingPlayerIndex % this.players.length;
@@ -116,13 +138,73 @@ export class Briscola5Engine extends BaseGameEngine {
     this.emitEffect('bid', undefined, this.lastActionText);
   }
 
+  /**
+   * Computes a smart, realistic Italian Briscola Chiamata hand evaluation + strategic bluff/raise profile.
+   */
+  private buildBotAuctionProfile(hand: Card[]): BotAuctionProfile {
+    let bestSuit: ItalianSuit = 'denari';
+    let bestSuitScore = -1;
+
+    for (const suit of ITALIAN_SUITS) {
+      const sc = hand.filter((c) => c.suit === suit);
+      let s = sc.length * 10;
+      const hasAsso = sc.some((c) => c.rank === 1);
+      const hasTre = sc.some((c) => c.rank === 3);
+      for (const c of sc) {
+        if (c.rank === 1) s += 13;
+        else if (c.rank === 3) s += 11;
+        else if (c.rank === 10) s += 6;
+        else if (c.rank === 9) s += 4.5;
+        else if (c.rank === 8) s += 3;
+        else s += 1.5;
+      }
+      // Synergy bonus when missing Asso or 3 (calling it adds a huge partner card!)
+      if (sc.length >= 3 && (!hasAsso || !hasTre)) {
+        s += 7;
+      }
+      if (s > bestSuitScore) {
+        bestSuitScore = s;
+        bestSuit = suit;
+      }
+    }
+
+    // Side Aces, 3s, and voids (short suits let you ruff after Trick 1!)
+    const sidePower = hand
+      .filter((c) => c.suit !== bestSuit)
+      .reduce((acc, c) => acc + (c.rank === 1 ? 8 : c.rank === 3 ? 5.5 : c.rank === 10 ? 2 : 0), 0);
+    const voidCount = ITALIAN_SUITS.filter(
+      (s) => s !== bestSuit && !hand.some((c) => c.suit === s)
+    ).length;
+
+    const total = bestSuitScore + sidePower + voidCount * 4;
+
+    // Realistic ceiling: weak hand -> 0 (pass), solid hand -> 63..74, monster hand -> 75..92
+    let trueMaxBid = 0;
+    if (total >= 42) {
+      trueMaxBid = Math.min(92, Math.max(61, Math.round(58 + (total - 40) * 0.78)));
+    }
+
+    // Controlled strategic bluffing: ~28% chance on borderline hands to push opponents +3..+6 pts before folding
+    const roll = Math.random();
+    let bluffCeiling = trueMaxBid;
+    if (trueMaxBid === 0 && total >= 33 && roll < 0.28) {
+      bluffCeiling = 63 + Math.floor(Math.random() * 5); // 63..67 pressure bluff
+    } else if (trueMaxBid >= 61 && trueMaxBid <= 72 && roll < 0.25) {
+      bluffCeiling = Math.min(76, trueMaxBid + 2 + Math.floor(Math.random() * 4));
+    }
+
+    // Strong hands sometimes jump +2/+3 to intimidate opponents
+    const jumpBias = trueMaxBid >= 76 ? 3 : trueMaxBid >= 69 ? 2 : 1;
+
+    return { bestSuit, trueMaxBid, bluffCeiling, jumpBias };
+  }
+
   private getMinNextBid(): number {
     return this.highestBid === 0 ? 61 : Math.min(120, this.highestBid + 1);
   }
 
   private canCurrentPlayerPass(): boolean {
     if (this.highestBidderId !== null) return true;
-    // Last remaining player when all 4 others passed must open at 61+
     return this.passedPlayerIds.size < this.players.length - 1;
   }
 
@@ -147,7 +229,7 @@ export class Briscola5Engine extends BaseGameEngine {
     const callerIdx = this.players.findIndex((p) => p.id === winnerId);
     this.currentTurnIndex = callerIdx >= 0 ? callerIdx : 0;
     this.phase = 'calling_card';
-    this.lastActionText = `${this.getPlayerName(winnerId)} vince l’asta a ${this.highestBid}! Sceglie la carta da chiamare...`;
+    this.lastActionText = `${this.getPlayerName(winnerId)} vince l’asta a ${this.highestBid}! Sceglie la carta del Compagno...`;
     this.emitEffect('bid', winnerId, this.lastActionText);
   }
 
@@ -188,6 +270,11 @@ export class Briscola5Engine extends BaseGameEngine {
         }
       }
       return actions;
+    }
+
+    if (this.phase === 'choosing_trump') {
+      if (this.callerId !== playerId) return [];
+      return ITALIAN_SUITS.map((suit) => ({ type: 'BRISCOLA5_CHOOSE_TRUMP', suit }));
     }
 
     if (this.phase === 'playing') {
@@ -259,17 +346,19 @@ export class Briscola5Engine extends BaseGameEngine {
     clone.highestBidderId = this.highestBidderId;
     clone.passedPlayerIds = new Set(this.passedPlayerIds);
     clone.playerBids = new Map(this.playerBids);
+    clone.botProfiles = new Map(this.botProfiles);
     clone.callerId = this.callerId;
     clone.calledCard = this.calledCard ? { ...this.calledCard } : null;
     clone.partnerRevealed = this.partnerRevealed;
     clone.isSoloCall = this.isSoloCall;
     clone.trumpSuit = this.trumpSuit;
+    clone.trickNumber = this.trickNumber;
+    clone.trick2LeaderIndex = this.trick2LeaderIndex;
     clone.currentTurnIndex = this.currentTurnIndex;
     clone.startingPlayerIndex = this.startingPlayerIndex;
     clone.pendingTrickWinnerId = this.pendingTrickWinnerId;
     clone.roundBreakdown = this.roundBreakdown ? { ...this.roundBreakdown } : undefined;
 
-    // If partner is still hidden, infer partner in this determinized world from whoever holds calledCard
     if (this.calledCard && !this.partnerRevealed) {
       const holder = this.players.find((p) =>
         (clone.hands.get(p.id) ?? []).some((c) => c.id === this.calledCard!.id)
@@ -306,10 +395,9 @@ export class Briscola5Engine extends BaseGameEngine {
       ? callerSidePts - defendersPts + (callerSidePts >= target ? 35 : 0)
       : defendersPts - callerSidePts + (defendersPts >= defendersTarget ? 35 : 0);
 
-    // Value remaining trumps/points in hand
     const hand = this.hands.get(playerId) ?? [];
     for (const c of hand) {
-      if (c.suit === this.trumpSuit) {
+      if (this.trumpSuit && c.suit === this.trumpSuit) {
         score += 2.2 + (BRISCOLA_STRENGTH[c.rank] ?? 0) * 0.45;
       } else if (c.rank === 1) {
         score += 2.0;
@@ -386,10 +474,10 @@ export class Briscola5Engine extends BaseGameEngine {
 
     if (this.phase === 'calling_card') {
       if (action.type !== 'BRISCOLA5_CALL') {
-        return { ok: false, error: 'Il chiamante deve scegliere la carta di Briscola.' };
+        return { ok: false, error: 'Il chiamante deve scegliere la carta del Compagno.' };
       }
       if (this.callerId !== playerId) {
-        return { ok: false, error: 'Solo il vincitore dell’asta può chiamare la carta.' };
+        return { ok: false, error: 'Solo il vincitore dell’asta può chiamare il Compagno.' };
       }
       if (!ITALIAN_SUITS.includes(action.suit) || action.rank < 1 || action.rank > 10) {
         return { ok: false, error: 'Carta chiamata non valida.' };
@@ -398,7 +486,9 @@ export class Briscola5Engine extends BaseGameEngine {
       const cardId = `${action.suit}-${action.rank}`;
       const called: Card = { id: cardId, suit: action.suit, rank: action.rank, deck: 'italian40' };
       this.calledCard = called;
-      this.trumpSuit = action.suit;
+      // Regola autentica: il seme di Briscola NON si dichiara ancora! Si decide dopo il 1° giro!
+      this.trumpSuit = null;
+      this.trickNumber = 1;
 
       const holder = this.players.find((p) =>
         (this.hands.get(p.id) ?? []).some((c) => c.id === cardId)
@@ -409,7 +499,26 @@ export class Briscola5Engine extends BaseGameEngine {
 
       this.currentTurnIndex = this.startingPlayerIndex % this.players.length;
       this.phase = 'playing';
-      this.lastActionText = `${this.getPlayerName(playerId)} chiama ${getCardFullNameIT(called)} a ${this.highestBid}! Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
+      this.lastActionText = `${this.getPlayerName(playerId)} chiama ${getCardFullNameIT(called)} a ${this.highestBid}! 1° giro senza briscola — tocca a ${this.players[this.currentTurnIndex].nickname}.`;
+      this.emitEffect('bid', playerId, this.lastActionText);
+      return { ok: true };
+    }
+
+    if (this.phase === 'choosing_trump') {
+      if (action.type !== 'BRISCOLA5_CHOOSE_TRUMP') {
+        return { ok: false, error: 'Il chiamante deve scegliere il seme di Briscola.' };
+      }
+      if (this.callerId !== playerId) {
+        return { ok: false, error: 'Solo il Chiamante sceglie la Briscola dopo il 1° giro.' };
+      }
+      if (!ITALIAN_SUITS.includes(action.suit)) {
+        return { ok: false, error: 'Seme di Briscola non valido.' };
+      }
+
+      this.trumpSuit = action.suit;
+      this.currentTurnIndex = this.trick2LeaderIndex;
+      this.phase = 'playing';
+      this.lastActionText = `${this.getPlayerName(playerId)} dichiara Briscola: ${SUIT_LABEL_IT[action.suit]}! Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
       this.emitEffect('bid', playerId, this.lastActionText);
       return { ok: true };
     }
@@ -439,9 +548,7 @@ export class Briscola5Engine extends BaseGameEngine {
     let revealNotice = '';
     if (this.calledCard && card.id === this.calledCard.id && !this.partnerRevealed) {
       this.partnerRevealed = true;
-      revealNotice = this.isSoloCall
-        ? ' — GIOCA DA SOLO!'
-        : ' — È IL SOCIO!';
+      revealNotice = this.isSoloCall ? ' — GIOCA DA SOLO!' : ' — È IL SOCIO!';
     }
 
     this.lastActionText = `${currentPlayer.nickname} gioca ${getCardFullNameIT(card)}${revealNotice}`;
@@ -454,7 +561,7 @@ export class Briscola5Engine extends BaseGameEngine {
       this.lastActionText = revealNotice
         ? `${currentPlayer.nickname}${revealNotice} · Prende ${this.getPlayerName(winnerId)}!`
         : `${this.getPlayerName(winnerId)} prende la mano!`;
-      return { ok: true, scheduleResolveMs: 1400 };
+      return { ok: true, scheduleResolveMs: 2200 };
     }
 
     this.currentTurnIndex = (this.currentTurnIndex + 1) % this.players.length;
@@ -488,6 +595,18 @@ export class Briscola5Engine extends BaseGameEngine {
       return true;
     }
 
+    // Dopo il 1° giro, il Chiamante decide il seme di Briscola!
+    if (this.trickNumber === 1 && this.trumpSuit === null && this.callerId) {
+      this.trickNumber = 2;
+      this.trick2LeaderIndex = winnerIndex;
+      const callerIdx = this.players.findIndex((p) => p.id === this.callerId);
+      this.currentTurnIndex = callerIdx >= 0 ? callerIdx : 0;
+      this.phase = 'choosing_trump';
+      this.lastActionText = `1° giro finito! Ora ${this.getPlayerName(this.callerId)} sceglie il seme di Briscola.`;
+      return true;
+    }
+
+    this.trickNumber += 1;
     this.currentTurnIndex = winnerIndex;
     this.phase = 'playing';
     this.lastActionText = `Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
@@ -500,8 +619,8 @@ export class Briscola5Engine extends BaseGameEngine {
 
     for (let i = 1; i < trick.length; i++) {
       const challenger = trick[i];
-      const bestIsTrump = best.card.suit === this.trumpSuit;
-      const chalIsTrump = challenger.card.suit === this.trumpSuit;
+      const bestIsTrump = this.trumpSuit !== null && best.card.suit === this.trumpSuit;
+      const chalIsTrump = this.trumpSuit !== null && challenger.card.suit === this.trumpSuit;
 
       if (chalIsTrump && !bestIsTrump) {
         best = challenger;
@@ -594,72 +713,87 @@ export class Briscola5Engine extends BaseGameEngine {
     this.emitEffect('round_over', this.winnerIds[0], this.lastActionText);
   }
 
-  private evaluateBestSuitForHand(hand: Card[]): {
-    bestSuit: ItalianSuit;
-    maxBid: number;
-  } {
-    let bestSuit: ItalianSuit = 'denari';
-    let bestStrength = -1;
-
-    for (const suit of ITALIAN_SUITS) {
-      const suitCards = hand.filter((c) => c.suit === suit);
-      let s = suitCards.length * 9;
-      for (const c of suitCards) {
-        if (c.rank === 1) s += 11;
-        else if (c.rank === 3) s += 9;
-        else if (c.rank === 10) s += 5;
-        else if (c.rank === 9) s += 4;
-        else if (c.rank === 8) s += 3;
-        else s += 1;
-      }
-      if (s > bestStrength) {
-        bestStrength = s;
-        bestSuit = suit;
-      }
-    }
-
-    // Add side Aces/3s strength
-    const sidePower = hand
-      .filter((c) => c.suit !== bestSuit)
-      .reduce((acc, c) => acc + (c.rank === 1 ? 6 : c.rank === 3 ? 4 : 0), 0);
-
-    const total = bestStrength + sidePower;
-    // Calibrated realistic Italian auction ceiling (61..88)
-    let maxBid = 0;
-    if (total >= 34) {
-      maxBid = Math.min(88, Math.max(61, Math.round(52 + (total - 28) * 0.9)));
-    }
-    return { bestSuit, maxBid };
-  }
-
   public chooseMediumAction(playerId: string): GameAction | null {
     const hand = this.hands.get(playerId) ?? [];
 
     if (this.phase === 'bidding') {
       if (this.players[this.currentTurnIndex]?.id !== playerId) return null;
       const minBid = this.getMinNextBid();
-      const { maxBid } = this.evaluateBestSuitForHand(hand);
+      const profile = this.botProfiles.get(playerId) ?? this.buildBotAuctionProfile(hand);
+      const activeCount = this.players.filter((p) => !this.passedPlayerIds.has(p.id)).length;
 
       if (!this.canCurrentPlayerPass()) {
-        return { type: 'BRISCOLA5_BID', bid: Math.max(61, Math.min(64, maxBid || 61)) };
+        return {
+          type: 'BRISCOLA5_BID',
+          bid: Math.max(61, Math.min(64, profile.trueMaxBid || 61)),
+        };
       }
-      if (maxBid >= minBid && minBid <= 120) {
-        const bump = maxBid - minBid >= 6 ? 2 : maxBid - minBid >= 3 ? 1 : 0;
-        return { type: 'BRISCOLA5_BID', bid: Math.min(120, minBid + bump) };
+
+      // Smart raise & bluff logic:
+      // 1. If we genuinely want the hand (minBid <= trueMaxBid): jump strategically when comfortable
+      if (profile.trueMaxBid >= minBid && minBid <= 120) {
+        const margin = profile.trueMaxBid - minBid;
+        const jump =
+          margin >= 8 && activeCount >= 3
+            ? profile.jumpBias
+            : margin >= 4
+              ? Math.min(2, profile.jumpBias)
+              : 0;
+        return { type: 'BRISCOLA5_BID', bid: Math.min(profile.trueMaxBid, minBid + jump) };
       }
+
+      // 2. Controlled bluff raise: only push when opponents are still in and we're below bluffCeiling
+      if (
+        profile.bluffCeiling >= minBid &&
+        minBid <= 74 &&
+        activeCount >= 2 &&
+        this.highestBidderId !== null
+      ) {
+        return { type: 'BRISCOLA5_BID', bid: minBid };
+      }
+
       return { type: 'BRISCOLA5_PASS' };
     }
 
     if (this.phase === 'calling_card') {
       if (this.callerId !== playerId) return null;
-      const { bestSuit } = this.evaluateBestSuitForHand(hand);
+      const profile = this.botProfiles.get(playerId) ?? this.buildBotAuctionProfile(hand);
       const owned = new Set(hand.map((c) => c.id));
       for (const rank of CALL_RANK_PRIORITY) {
-        if (!owned.has(`${bestSuit}-${rank}`)) {
-          return { type: 'BRISCOLA5_CALL', suit: bestSuit, rank };
+        if (!owned.has(`${profile.bestSuit}-${rank}`)) {
+          return { type: 'BRISCOLA5_CALL', suit: profile.bestSuit, rank };
         }
       }
-      return { type: 'BRISCOLA5_CALL', suit: bestSuit, rank: 1 };
+      return { type: 'BRISCOLA5_CALL', suit: profile.bestSuit, rank: 1 };
+    }
+
+    if (this.phase === 'choosing_trump') {
+      if (this.callerId !== playerId) return null;
+      // Evaluate remaining 7 cards + called partner card synergy after observing Trick 1!
+      let bestSuit: ItalianSuit = (this.calledCard?.suit as ItalianSuit) ?? 'denari';
+      let bestScore = -1;
+
+      for (const suit of ITALIAN_SUITS) {
+        const sc = hand.filter((c) => c.suit === suit);
+        let score = sc.length * 10;
+        for (const c of sc) {
+          score += (BRISCOLA_STRENGTH[c.rank] ?? 0) * 1.4;
+        }
+        // Strong bonus if partner's called card is in this suit and hasn't been played yet
+        if (
+          this.calledCard &&
+          this.calledCard.suit === suit &&
+          !this.seenPlayedCards.has(this.calledCard.id)
+        ) {
+          score += 12;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestSuit = suit;
+        }
+      }
+
+      return { type: 'BRISCOLA5_CHOOSE_TRUMP', suit: bestSuit };
     }
 
     if (this.phase !== 'playing') return null;
@@ -684,9 +818,8 @@ export class Briscola5Engine extends BaseGameEngine {
         0
       );
 
-      // Load points if our ally is winning and few players remain
       if (allyWinning && this.tableCards.length >= this.players.length - 2) {
-        const nonTrumps = hand.filter((c) => c.suit !== this.trumpSuit);
+        const nonTrumps = hand.filter((c) => !this.trumpSuit || c.suit !== this.trumpSuit);
         if (nonTrumps.length > 0) {
           nonTrumps.sort(
             (a, b) => (BRISCOLA_POINTS[b.rank] ?? 0) - (BRISCOLA_POINTS[a.rank] ?? 0)
@@ -706,13 +839,16 @@ export class Briscola5Engine extends BaseGameEngine {
           if (tablePoints >= 10) {
             winningCards.sort(
               (a, b) =>
-                (a.suit === this.trumpSuit ? 15 : 0) +
+                (this.trumpSuit && a.suit === this.trumpSuit ? 15 : 0) +
                 (BRISCOLA_STRENGTH[a.rank] ?? 0) -
-                ((b.suit === this.trumpSuit ? 15 : 0) + (BRISCOLA_STRENGTH[b.rank] ?? 0))
+                ((this.trumpSuit && b.suit === this.trumpSuit ? 15 : 0) +
+                  (BRISCOLA_STRENGTH[b.rank] ?? 0))
             );
             return { type: 'PLAY_CARD', cardId: winningCards[0].id };
           }
-          const nonTrumpWinners = winningCards.filter((c) => c.suit !== this.trumpSuit);
+          const nonTrumpWinners = winningCards.filter(
+            (c) => !this.trumpSuit || c.suit !== this.trumpSuit
+          );
           if (nonTrumpWinners.length > 0) {
             nonTrumpWinners.sort(
               (a, b) => (BRISCOLA_STRENGTH[b.rank] ?? 0) - (BRISCOLA_STRENGTH[a.rank] ?? 0)
@@ -723,12 +859,11 @@ export class Briscola5Engine extends BaseGameEngine {
       }
     }
 
-    // Default: discard lowest-value non-trump (and avoid revealing calledCard prematurely unless useful)
     const sorted = [...hand].sort((a, b) => {
       const aCalled = this.calledCard && a.id === this.calledCard.id ? 40 : 0;
       const bCalled = this.calledCard && b.id === this.calledCard.id ? 40 : 0;
-      const aTrump = a.suit === this.trumpSuit ? 100 : 0;
-      const bTrump = b.suit === this.trumpSuit ? 100 : 0;
+      const aTrump = this.trumpSuit && a.suit === this.trumpSuit ? 100 : 0;
+      const bTrump = this.trumpSuit && b.suit === this.trumpSuit ? 100 : 0;
       const aPts = (BRISCOLA_POINTS[a.rank] ?? 0) * 3 + (BRISCOLA_STRENGTH[a.rank] ?? 0);
       const bPts = (BRISCOLA_POINTS[b.rank] ?? 0) * 3 + (BRISCOLA_STRENGTH[b.rank] ?? 0);
       return aTrump + aCalled + aPts - (bTrump + bCalled + bPts);
@@ -741,7 +876,7 @@ export class Briscola5Engine extends BaseGameEngine {
     const currentPlayerId =
       this.phase === 'bidding' || this.phase === 'playing'
         ? this.players[this.currentTurnIndex]?.id ?? null
-        : this.phase === 'calling_card'
+        : this.phase === 'calling_card' || this.phase === 'choosing_trump'
           ? this.callerId
           : null;
 
@@ -757,7 +892,6 @@ export class Briscola5Engine extends BaseGameEngine {
       playerBidsObj[p.id] = this.playerBids.get(p.id) ?? null;
     }
 
-    // Keep partner strictly secret until revealed, round over, or to the partner themselves!
     const canSeePartner =
       this.partnerRevealed ||
       this.phase === 'round_over' ||
@@ -800,6 +934,7 @@ export class Briscola5Engine extends BaseGameEngine {
           isSoloCall: canSeePartner ? this.isSoloCall : false,
           minNextBid: this.getMinNextBid(),
           canPass: this.canCurrentPlayerPass(),
+          trickNumber: this.trickNumber,
           breakdown: this.roundBreakdown,
         },
       },

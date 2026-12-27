@@ -15,6 +15,11 @@ import {
   EngineActionResult,
 } from './BaseGameEngine';
 
+function durakCardPower(rank: number): number {
+  // Carte Trevisane order in Durak: 2 < 3 < 4 < 5 < 6 < 7 < Fante(8) < Cavallo(9) < Re(10) < Asso(1)
+  return rank === 1 ? 11 : rank;
+}
+
 export class DurakEngine extends BaseGameEngine {
   private deck: Card[] = [];
   private hands: Map<string, Card[]> = new Map();
@@ -36,8 +41,8 @@ export class DurakEngine extends BaseGameEngine {
     super('durak', players, variants);
   }
 
-  private get deckKind(): 'french36' | 'french52' {
-    return this.variants.durakDeckSize === 52 ? 'french52' : 'french36';
+  private get deckKind(): 'italian40' {
+    return 'italian40';
   }
 
   public start(): void {
@@ -66,12 +71,13 @@ export class DurakEngine extends BaseGameEngine {
     this.deck.push(revealed);
 
     let firstAttacker = this.players[0].id;
-    let lowestTrumpRank = 999;
+    let lowestTrumpPower = 999;
     for (const p of this.players) {
       const trumps = (this.hands.get(p.id) ?? []).filter((c) => c.suit === this.trumpSuit);
       for (const t of trumps) {
-        if (t.rank < lowestTrumpRank) {
-          lowestTrumpRank = t.rank;
+        const pwr = durakCardPower(t.rank);
+        if (pwr < lowestTrumpPower) {
+          lowestTrumpPower = pwr;
           firstAttacker = p.id;
         }
       }
@@ -212,10 +218,11 @@ export class DurakEngine extends BaseGameEngine {
 
     let myTrumpPower = 0;
     for (const c of myHand) {
+      const pwr = durakCardPower(c.rank);
       if (c.suit === this.trumpSuit) {
-        myTrumpPower += 2.2 + c.rank * 0.28;
+        myTrumpPower += 2.2 + pwr * 0.35;
       } else {
-        myTrumpPower += c.rank * 0.14;
+        myTrumpPower += pwr * 0.16;
       }
     }
 
@@ -265,7 +272,7 @@ export class DurakEngine extends BaseGameEngine {
 
   public canBeat(attack: Card, defense: Card): boolean {
     if (defense.suit === attack.suit) {
-      return defense.rank > attack.rank;
+      return durakCardPower(defense.rank) > durakCardPower(attack.rank);
     }
     if (defense.suit === this.trumpSuit && attack.suit !== this.trumpSuit) {
       return true;
@@ -548,8 +555,8 @@ export class DurakEngine extends BaseGameEngine {
       const hand = this.hands.get(playerId) ?? [];
       if (hand.length === 0) return null;
       const sorted = [...hand].sort((a, b) => {
-        const aScore = (a.suit === this.trumpSuit ? 100 : 0) + a.rank;
-        const bScore = (b.suit === this.trumpSuit ? 100 : 0) + b.rank;
+        const aScore = (a.suit === this.trumpSuit ? 100 : 0) + durakCardPower(a.rank);
+        const bScore = (b.suit === this.trumpSuit ? 100 : 0) + durakCardPower(b.rank);
         return aScore - bScore;
       });
       return { type: 'PLAY_CARD', cardId: sorted[0].id };
@@ -563,16 +570,16 @@ export class DurakEngine extends BaseGameEngine {
       const candidateCards = hand.filter((c) => (defMap[c.id]?.length ?? 0) > 0);
       if (candidateCards.length > 0) {
         candidateCards.sort((a, b) => {
-          const aScore = (a.suit === this.trumpSuit ? 100 : 0) + a.rank;
-          const bScore = (b.suit === this.trumpSuit ? 100 : 0) + b.rank;
+          const aScore = (a.suit === this.trumpSuit ? 100 : 0) + durakCardPower(a.rank);
+          const bScore = (b.suit === this.trumpSuit ? 100 : 0) + durakCardPower(b.rank);
           return aScore - bScore;
         });
         const card = candidateCards[0];
-        // Avoid spending high trumps early when deck is still full
+        // Avoid spending high trumps (Re/Asso) early when deck is still full
         if (
           this.deck.length > 8 &&
           card.suit === this.trumpSuit &&
-          card.rank >= 12 &&
+          durakCardPower(card.rank) >= 10 &&
           this.boutPairs.length <= 2
         ) {
           return { type: 'DURAK_TAKE' };
@@ -595,7 +602,7 @@ export class DurakEngine extends BaseGameEngine {
         (c) => c.suit !== this.trumpSuit || this.deck.length === 0
       );
       if (throwables.length > 0 && this.boutPairs.length < 4) {
-        throwables.sort((a, b) => a.rank - b.rank);
+        throwables.sort((a, b) => durakCardPower(a.rank) - durakCardPower(b.rank));
         return { type: 'PLAY_CARD', cardId: throwables[0].id };
       }
       return { type: 'DURAK_PASS' };

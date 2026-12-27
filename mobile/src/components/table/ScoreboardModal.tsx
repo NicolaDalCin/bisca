@@ -289,24 +289,33 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
               </>
             )}
 
-            {/* BISCA (OH HELL) STANDINGS */}
+            {/* BISCA TREVIGIANA (3 VITE) STANDINGS */}
             {view.gameType === 'bisca' && view.specific.bisca && (
               <>
                 {[...players]
-                  .sort((a, b) => (view.scores[b.id] ?? 0) - (view.scores[a.id] ?? 0))
+                  .sort(
+                    (a, b) =>
+                      (view.specific.bisca?.lives[b.id] ?? 0) -
+                      (view.specific.bisca?.lives[a.id] ?? 0)
+                  )
                   .map((p, idx) => {
                     const lastRound =
                       view.specific.bisca?.roundHistory[
                         view.specific.bisca.roundHistory.length - 1
                       ];
                     const res = lastRound?.results[p.id];
-                    const hit = res && res.bid === res.tricks;
+                    const lives = view.specific.bisca?.lives[p.id] ?? 0;
+                    const eliminated = lives <= 0;
+                    const hit = res && res.livesLost === 0 && !eliminated;
+                    const hearts =
+                      lives > 0 ? '❤️'.repeat(lives) + '🖤'.repeat(Math.max(0, 3 - lives)) : '💀';
                     return (
                       <View
                         key={p.id}
                         style={[
                           styles.scoreRowCard,
-                          idx === 0 && styles.scoreRowWinner,
+                          idx === 0 && !eliminated && styles.scoreRowWinner,
+                          eliminated && styles.scoreRowDanger,
                         ]}
                       >
                         <View style={styles.statRow}>
@@ -314,12 +323,14 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
                             <Text style={styles.rankIndex}>{idx + 1}°</Text>
                             <Text style={styles.statLabel}>{p.nickname}</Text>
                           </View>
-                          <Text style={styles.statBig}>{view.scores[p.id] ?? 0} pt</Text>
+                          <Text style={styles.statBig}>{hearts}</Text>
                         </View>
                         {res && (
                           <View style={styles.biscaDeltaRow}>
                             <Text style={styles.detailLine}>
-                              Chiamate {res.bid} · Fatte {res.tricks}
+                              {eliminated && res.livesLost === 0
+                                ? 'Già eliminato'
+                                : `Chiamate ${res.bid} · Fatte ${res.tricks}`}
                             </Text>
                             <Text
                               style={[
@@ -327,7 +338,11 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
                                 { color: hit ? COLORS.success : '#FCA5A5' },
                               ]}
                             >
-                              {res.delta >= 0 ? `+${res.delta}` : res.delta} pt
+                              {eliminated
+                                ? 'ELIMINATO'
+                                : res.livesLost === 0
+                                  ? 'Salvo!'
+                                  : `-${res.livesLost} ${res.livesLost === 1 ? 'vita' : 'vite'}`}
                             </Text>
                           </View>
                         )}

@@ -1,43 +1,35 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   FadeInUp,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import Svg, { Circle, Defs, Path, Pattern, Rect } from 'react-native-svg';
-import {
-  Card,
-  DeckStyle,
-  getCardRankLabel,
-  resolveVisualSuit,
-} from '@bisca/shared';
+import { Card, DeckStyle, getCardRankLabel, resolveVisualSuit } from '@bisca/shared';
 import { COLORS } from '../../theme/tokens';
-import { getSuitAccentColor, SuitSymbol } from './SuitSymbols';
-import { TrevisaneCardFace } from './TrevisaneCardFace';
+import { getSuitAccentColor } from './SuitSymbols';
+import { getTrevigianeCardImage, TREVIGIANE_BACK } from './trevigianeAssets';
 
 export type CardSize = 'xs' | 'sm' | 'md' | 'lg';
 
-// Classic tall Venetian Carte Trevisane proportions (~1 : 1.56)
-const DIMENSIONS: Record<
-  CardSize,
-  { width: number; height: number; font: number; pip: number }
-> = {
-  xs: { width: 42, height: 66, font: 10, pip: 9 },
-  sm: { width: 60, height: 94, font: 12.5, pip: 11 },
-  md: { width: 78, height: 122, font: 15, pip: 13 },
-  lg: { width: 94, height: 146, font: 17, pip: 15 },
+// Authentic elongated Venetian Carte Trevisane proportions (~1 : 1.92)
+const DIMENSIONS: Record<CardSize, { width: number; height: number; font: number }> = {
+  xs: { width: 38, height: 73, font: 9 },
+  sm: { width: 56, height: 108, font: 11.5 },
+  md: { width: 72, height: 138, font: 13 },
+  lg: { width: 86, height: 165, font: 15 },
 };
 
 interface PlayingCardProps {
   card?: Card;
-  deckStyle: DeckStyle;
+  deckStyle?: DeckStyle;
   size?: CardSize;
   faceDown?: boolean;
   playable?: boolean;
   selected?: boolean;
   highlighted?: boolean;
+  teammateHighlight?: boolean;
   dimmed?: boolean;
   specialBadge?: 'asso-high' | 'asso-low' | 'settebello' | null;
   onPress?: () => void;
@@ -47,12 +39,12 @@ interface PlayingCardProps {
 
 export const PlayingCard: React.FC<PlayingCardProps> = ({
   card,
-  deckStyle,
   size = 'md',
   faceDown = false,
   playable = false,
   selected = false,
   highlighted = false,
+  teammateHighlight = false,
   dimmed = false,
   specialBadge = null,
   onPress,
@@ -81,59 +73,40 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
           animatedStyle,
         ]}
       >
-        <View style={styles.cardBackInner}>
-          <Svg width="100%" height="100%" viewBox="0 0 60 94">
-            <Defs>
-              <Pattern id="venetianBack" width="10" height="10" patternUnits="userSpaceOnUse">
-                <Path
-                  d="M5 0 L10 5 L5 10 L0 5 Z"
-                  fill="none"
-                  stroke="#E5BD67"
-                  strokeWidth="0.85"
-                  opacity={0.48}
-                />
-              </Pattern>
-            </Defs>
-            <Rect x="0" y="0" width="60" height="94" fill="#6F171A" />
-            <Rect x="3" y="3" width="54" height="88" rx="4" fill="url(#venetianBack)" />
-            <Rect
-              x="5"
-              y="5"
-              width="50"
-              height="84"
-              rx="3"
-              fill="none"
-              stroke="#E5BD67"
-              strokeWidth="1.2"
-            />
-            <Circle cx="30" cy="47" r="10" fill="#511013" stroke="#E5BD67" strokeWidth="1.2" />
-            <Path d="M30 39 L33 47 L30 55 L27 47 Z" fill="#E5BD67" />
-            <Path d="M22 47 L30 44 L38 47 L30 50 Z" fill="#E5BD67" />
-          </Svg>
+        <View style={styles.faceClip}>
+          <Image source={TREVIGIANE_BACK} style={styles.cardImage} resizeMode="stretch" />
         </View>
       </Animated.View>
     );
   }
 
-  const visualSuit = resolveVisualSuit(card.suit, deckStyle);
-  const rankLabel = getCardRankLabel(card, deckStyle);
+  // Always render authentic Carte Trevigiane across all games
+  const visualSuit = resolveVisualSuit(card.suit, 'trevigiane');
+  const rankLabel = getCardRankLabel(card, 'trevigiane');
   const accentColor = getSuitAccentColor(visualSuit);
+  const imageSource = getTrevigianeCardImage(visualSuit, card.rank);
+
   const isAssoHigh = specialBadge === 'asso-high';
   const isAssoLow = specialBadge === 'asso-low';
   const isSettebello =
-    specialBadge === 'settebello' || (card.suit === 'denari' && card.rank === 7);
+    specialBadge === 'settebello' || (visualSuit === 'denari' && card.rank === 7);
 
   const borderColor = selected
     ? COLORS.goldBright
-    : isAssoHigh
-      ? COLORS.gold
-      : isAssoLow
-        ? COLORS.danger
-        : highlighted
-          ? COLORS.success
-          : isSettebello
-            ? COLORS.goldDim
-            : '#D6C8A6';
+    : teammateHighlight
+      ? '#38BDF8'
+      : isAssoHigh
+        ? COLORS.gold
+        : isAssoLow
+          ? COLORS.danger
+          : highlighted
+            ? COLORS.success
+            : isSettebello
+              ? COLORS.gold
+              : '#E5DEC9';
+
+  const borderWidth =
+    selected || highlighted || teammateHighlight || isAssoHigh || isAssoLow ? 2.5 : 1.2;
 
   const cardBody = (
     <Animated.View
@@ -144,49 +117,31 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
           width: dim.width,
           height: dim.height,
           borderColor,
-          borderWidth: selected || highlighted || isAssoHigh || isAssoLow ? 2.4 : 1.3,
-          opacity: dimmed ? 0.45 : 1,
+          borderWidth,
+          opacity: dimmed ? 0.42 : 1,
         },
         playable && styles.cardPlayableShadow,
         animatedStyle,
       ]}
     >
       <View style={styles.faceClip}>
-        <TrevisaneCardFace
-          suit={visualSuit}
-          rank={card.rank}
-          isTrevigiane={deckStyle === 'trevigiane'}
-        />
+        {imageSource ? (
+          <Image source={imageSource} style={styles.cardImage} resizeMode="stretch" />
+        ) : null}
 
-        {/* High-legibility top-left corner index badge */}
-        <View style={styles.cornerTopLeft}>
+        {/* Subtle crisp top-left rank pill so every card value is instant to read even on small phones */}
+        <View style={[styles.rankTag, size === 'xs' && styles.rankTagXs]}>
           <Text
             style={[
-              styles.rankText,
+              styles.rankTagText,
               { fontSize: dim.font, color: accentColor, lineHeight: dim.font + 1 },
             ]}
           >
             {rankLabel}
           </Text>
-          <SuitSymbol suit={visualSuit} size={dim.pip} />
         </View>
 
-        {/* Bottom-right mirrored corner index */}
-        {size !== 'xs' && (
-          <View style={styles.cornerBottomRight}>
-            <Text
-              style={[
-                styles.rankText,
-                { fontSize: dim.font, color: accentColor, lineHeight: dim.font + 1 },
-              ]}
-            >
-              {rankLabel}
-            </Text>
-            <SuitSymbol suit={visualSuit} size={dim.pip} />
-          </View>
-        )}
-
-        {/* Bisca Asso di Denari MAX/MIN pill */}
+        {/* Bisca Asso di Denari live MAX/ZERO badge */}
         {(isAssoHigh || isAssoLow) && size !== 'xs' && (
           <View
             style={[
@@ -200,7 +155,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
                 { color: isAssoHigh ? '#1A1405' : '#FFF' },
               ]}
             >
-              {isAssoHigh ? 'MAX' : 'MIN'}
+              {isAssoHigh ? 'MAX' : 'ZERO'}
             </Text>
           </View>
         )}
@@ -230,68 +185,63 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
 
 const styles = StyleSheet.create({
   cardBase: {
-    borderRadius: 10,
-    backgroundColor: '#FCF6E5',
+    borderRadius: 9,
+    backgroundColor: '#FFFDF7',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.38,
+    shadowOpacity: 0.42,
     shadowRadius: 6,
-    elevation: 6,
+    elevation: 7,
   },
   cardPlayableShadow: {
     shadowColor: '#000',
-    shadowOpacity: 0.45,
+    shadowOpacity: 0.5,
     shadowRadius: 8,
-    elevation: 8,
+    elevation: 9,
   },
   faceClip: {
     flex: 1,
-    borderRadius: 8.5,
+    borderRadius: 7.5,
     overflow: 'hidden',
     position: 'relative',
+    backgroundColor: '#FFFDF7',
+  },
+  cardImage: {
+    width: '100%',
+    height: '100%',
   },
   cardBack: {
-    backgroundColor: '#6F171A',
+    backgroundColor: '#3B3F46',
     borderWidth: 1.5,
-    borderColor: '#E5BD67',
-    padding: 2,
+    borderColor: '#D6C7A3',
   },
-  cardBackInner: {
-    flex: 1,
-    borderRadius: 7,
-    overflow: 'hidden',
-  },
-  cornerTopLeft: {
+  rankTag: {
     position: 'absolute',
-    top: 3,
-    left: 3,
-    alignItems: 'center',
-    backgroundColor: 'rgba(253, 248, 236, 0.92)',
-    borderRadius: 5,
-    paddingHorizontal: 2.5,
-    paddingVertical: 1.5,
+    top: 2,
+    left: 2,
+    paddingHorizontal: 3.5,
+    paddingVertical: 1,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255, 253, 247, 0.90)',
+    borderWidth: 0.6,
+    borderColor: 'rgba(26, 33, 30, 0.16)',
   },
-  cornerBottomRight: {
-    position: 'absolute',
-    bottom: 3,
-    right: 3,
-    alignItems: 'center',
-    backgroundColor: 'rgba(253, 248, 236, 0.92)',
-    borderRadius: 5,
+  rankTagXs: {
+    top: 1,
+    left: 1,
     paddingHorizontal: 2.5,
-    paddingVertical: 1.5,
-    transform: [{ rotate: '180deg' }],
+    paddingVertical: 0.5,
   },
-  rankText: {
+  rankTagText: {
     fontWeight: '900',
-    letterSpacing: -0.4,
+    letterSpacing: -0.3,
   },
   specialChip: {
     position: 'absolute',
-    top: 4,
-    right: 4,
+    bottom: 3,
+    right: 3,
     paddingHorizontal: 4,
-    paddingVertical: 1,
+    paddingVertical: 1.5,
     borderRadius: 4,
   },
   specialChipText: {

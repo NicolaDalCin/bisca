@@ -148,7 +148,16 @@ export interface Briscola5Breakdown {
 export interface BiscaRoundResult {
   round: number;
   cards: number;
-  results: Record<string, { bid: number; tricks: number; delta: number; totalAfter: number }>;
+  results: Record<
+    string,
+    {
+      bid: number;
+      tricks: number;
+      livesLost: number;
+      livesAfter: number;
+      eliminated: boolean;
+    }
+  >;
 }
 
 export interface DurakBoutPair {
@@ -186,6 +195,8 @@ export interface GameSpecificView {
     isSoloCall: boolean;
     minNextBid: number;
     canPass: boolean;
+    /** Trick index 1..8 — during trick 1 trumpSuit is null and chosen by caller after trick 1 */
+    trickNumber: number;
     breakdown?: Briscola5Breakdown;
   };
 
@@ -226,17 +237,25 @@ export interface GameSpecificView {
     discardCount: number;
   };
 
-  // Bisca (Oh Hell / Trevigiana)
+  // Bisca (Trevigiana — 3 vite, Denari > Spade > Coppe > Bastoni, Asso di Denari scelto sul momento, 1 carta al buio)
   bisca?: {
     cardsThisRound: number;
     roundIndex: number;
-    totalRounds: number;
     dealerId: string;
     bids: Record<string, number | null>;
     tricksWon: Record<string, number>;
+    lives: Record<string, number>;
+    eliminatedPlayerIds: string[];
     forbiddenBid: number | null;
+    /** True on 1-card round: own card is hidden, opponents' cards are visible! */
+    isBlindRound: boolean;
+    /** On 1-card blind round, maps other active player IDs to their visible card */
+    blindVisibleOpponentCards: Record<string, Card>;
+    /** Value chosen on the spot if Asso di Denari was played in the current trick */
+    currentTrickAssoChoice: BiscaAssoDenariRule | null;
+    /** True if the current player just flipped Asso di Denari (e.g. in blind round) and must pick MAX or ZERO */
+    pendingAssoChoicePlayerId: string | null;
     roundHistory: BiscaRoundResult[];
-    assoDenariRule: BiscaAssoDenariRule;
   };
 }
 
@@ -244,6 +263,8 @@ export type GamePhase =
   | 'playing'
   | 'bidding'
   | 'calling_card'
+  | 'choosing_trump'
+  | 'choosing_asso'
   | 'choosing_capture'
   | 'trick_resolve'
   | 'round_over'
@@ -272,7 +293,14 @@ export interface GameClientView {
 
 // Player Actions dispatched to GameEngine
 export type GameAction =
-  | { type: 'PLAY_CARD'; cardId: string; targetAttackIndex?: number }
+  | {
+      type: 'PLAY_CARD';
+      cardId: string;
+      targetAttackIndex?: number;
+      /** For Bisca when playing Asso di Denari: chosen on the spot ('highest' = prende tutto, 'lowest' = vale zero) */
+      assoValue?: BiscaAssoDenariRule;
+    }
+  | { type: 'BISCA_CHOOSE_ASSO'; value: BiscaAssoDenariRule }
   | { type: 'CHOOSE_CAPTURE'; optionIndex: number }
   | { type: 'DURAK_PASS' }
   | { type: 'DURAK_TAKE' }
@@ -280,6 +308,7 @@ export type GameAction =
   | { type: 'BRISCOLA5_BID'; bid: number }
   | { type: 'BRISCOLA5_PASS' }
   | { type: 'BRISCOLA5_CALL'; suit: ItalianSuit; rank: number }
+  | { type: 'BRISCOLA5_CHOOSE_TRUMP'; suit: ItalianSuit }
   | { type: 'NEXT_ROUND' };
 
 // WebRTC Signaling payloads (used by legacy server & P2P media relay)

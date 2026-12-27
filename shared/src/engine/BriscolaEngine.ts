@@ -260,7 +260,7 @@ export class BriscolaEngine extends BaseGameEngine {
       this.pendingTrickWinnerId = winnerId;
       this.phase = 'trick_resolve';
       this.lastActionText = `${this.getPlayerName(winnerId)} prende la mano!`;
-      return { ok: true, scheduleResolveMs: 1300 };
+      return { ok: true, scheduleResolveMs: 2200 };
     }
 
     this.currentTurnIndex = (this.currentTurnIndex + 1) % this.players.length;

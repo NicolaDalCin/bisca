@@ -373,8 +373,8 @@ export class LocalRoomController {
       const action = await chooseBotActionAsync(engineRef, bot.id, difficulty, {
         iterations: difficulty === 'expert' ? 160 : undefined,
         timeBudgetMs: difficulty === 'expert' ? 520 : undefined,
-        minDelayMs: difficulty === 'expert' ? 680 : 650,
-        maxDelayMs: difficulty === 'expert' ? 1150 : 950,
+        minDelayMs: difficulty === 'expert' ? 1500 : 1450,
+        maxDelayMs: difficulty === 'expert' ? 2150 : 2000,
         shouldAbort: () => this.disposed || seq !== this.matchSeq || this.engine !== engineRef,
       });
 

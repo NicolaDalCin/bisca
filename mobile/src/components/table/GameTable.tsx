@@ -9,6 +9,7 @@ import {
 import Animated, { FadeOut, ZoomIn } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import {
+  BiscaAssoDenariRule,
   Card,
   DeckStyle,
   GameAction,
@@ -18,7 +19,6 @@ import {
   ITALIAN_SUITS,
   ItalianSuit,
   Player,
-  resolveVisualSuit,
   RoomPublicState,
   TrickCard,
 } from '@bisca/shared';
@@ -58,6 +58,8 @@ interface GameTableProps {
   onTurnFeedback: () => void;
 }
 
+type HandSortMode = 'none' | 'suit' | 'rank';
+
 const TRICK_TILTS = ['-3deg', '2deg', '-1.5deg', '3deg', '-2deg'];
 const CALL_RANKS: { rank: number; label: string }[] = [
   { rank: 1, label: 'Asso' },
@@ -72,12 +74,21 @@ const CALL_RANKS: { rank: number; label: string }[] = [
   { rank: 2, label: '2' },
 ];
 
-const SUIT_NAMES_IT: Record<ItalianSuit, string> = {
-  coppe: 'Coppe',
-  denari: 'Denari',
-  bastoni: 'Bastoni',
-  spade: 'Spade',
+const SUIT_ORDER: Record<string, number> = {
+  denari: 0,
+  spade: 1,
+  coppe: 2,
+  bastoni: 3,
 };
+
+const SUIT_NAMES_IT: Record<ItalianSuit, string> = {
+  denari: 'Denari',
+  spade: 'Spade',
+  coppe: 'Coppe',
+  bastoni: 'Bastoni',
+};
+
+const DISPLAY_SUITS: ItalianSuit[] = ['denari', 'spade', 'coppe', 'bastoni'];
 
 function chunkTrickCards(cards: TrickCard[], isLandscape: boolean): TrickCard[][] {
   if (cards.length === 0) return [];
@@ -90,8 +101,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   room,
   view,
   myPlayerId,
-  deckStyle,
-  onToggleDeckStyle,
   soundMuted,
   onToggleMute,
   audioEnabled,
@@ -112,7 +121,9 @@ export const GameTable: React.FC<GameTableProps> = ({
   const { isLandscape, isShortHeight, width } = useResponsiveLayout();
   const [rulesOpen, setRulesOpen] = useState(false);
   const [selectedDefenseCardId, setSelectedDefenseCardId] = useState<string | null>(null);
+  const [pendingBiscaAssoCardId, setPendingBiscaAssoCardId] = useState<string | null>(null);
   const [scopaBanner, setScopaBanner] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<HandSortMode>('suit');
 
   // Briscola a 5 local UI draft state for auction & calling card
   const [draftBid, setDraftBid] = useState<number>(61);
@@ -129,17 +140,25 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isMyTurn = view.currentTurnPlayerId === myPlayerId;
 
   const briscola5 = view.specific.briscola5;
+  const bisca = view.specific.bisca;
+  const isBlindBiscaRound = Boolean(view.gameType === 'bisca' && bisca?.isBlindRound);
   const isMyBriscola5AuctionTurn =
     view.gameType === 'briscola5' && view.phase === 'bidding' && isMyTurn && Boolean(briscola5);
 
-  // Keep draft bid synchronized with minimum next legal bid
   useEffect(() => {
     if (briscola5) {
       setDraftBid((prev) => Math.max(briscola5.minNextBid, Math.min(120, prev)));
     }
   }, [briscola5?.minNextBid]);
 
-  // Hands-free Italian Voice Bidding in Briscola a 5 whenever mic is enabled on your auction turn!
+  // Clear pending Bisca Asso prompt if turn/phase changes
+  useEffect(() => {
+    if (view.phase !== 'playing' || !isMyTurn) {
+      setPendingBiscaAssoCardId(null);
+    }
+  }, [view.phase, isMyTurn]);
+
+  // Hands-free Italian Voice Bidding in Briscola a 5 whenever mic is ON on your auction turn
   const voiceAuction = useVoiceAuction({
     active: isMyBriscola5AuctionTurn && audioEnabled,
     minNextBid: briscola5?.minNextBid ?? 61,
@@ -170,7 +189,11 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (
       view.currentTurnPlayerId === myPlayerId &&
       prevTurnRef.current !== myPlayerId &&
-      (view.phase === 'playing' || view.phase === 'bidding' || view.phase === 'calling_card')
+      (view.phase === 'playing' ||
+        view.phase === 'bidding' ||
+        view.phase === 'calling_card' ||
+        view.phase === 'choosing_trump' ||
+        view.phase === 'choosing_asso')
     ) {
       onTurnFeedback();
     }
@@ -183,7 +206,6 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
   }, [playableSet, selectedDefenseCardId]);
 
-  // ALL opponents sit across the top row, freeing 100% width for the center felt & trick cards!
   const { me, opponents } = useMemo(() => {
     const ordered = [...room.players].sort((a, b) => a.seatIndex - b.seatIndex);
     const myIdx = Math.max(0, ordered.findIndex((p) => p.id === myPlayerId));
@@ -194,10 +216,53 @@ export const GameTable: React.FC<GameTableProps> = ({
     };
   }, [room.players, myPlayerId]);
 
-  const getSpecialBadge = (card: Card): 'asso-high' | 'asso-low' | 'settebello' | null => {
-    if (view.gameType === 'bisca' && isAssoDiDenari(card)) {
-      const rule = view.specific.bisca?.assoDenariRule ?? 'highest';
-      return rule === 'highest' ? 'asso-high' : 'asso-low';
+  // Identify my teammate (4p team games OR known partner in Briscola a 5!)
+  const teammateId = useMemo<string | null>(() => {
+    if (view.isTeamGame && me?.team !== undefined) {
+      const mate = room.players.find((p) => p.id !== myPlayerId && p.team === me.team);
+      return mate?.id ?? null;
+    }
+    if (view.gameType === 'briscola5' && briscola5 && !briscola5.isSoloCall) {
+      if (briscola5.partnerId === myPlayerId && briscola5.callerId && briscola5.callerId !== myPlayerId) {
+        return briscola5.callerId;
+      }
+      if (briscola5.callerId === myPlayerId && briscola5.partnerRevealed && briscola5.partnerId) {
+        return briscola5.partnerId;
+      }
+    }
+    return null;
+  }, [view.isTeamGame, view.gameType, me?.team, room.players, myPlayerId, briscola5]);
+
+  const lastActorIsTeammate = Boolean(
+    teammateId && view.lastEventEffect?.actorId === teammateId
+  );
+
+  // Sorted hand based on player's chosen sort mode (Seme / Numero / Nessuno)
+  const displayedHand = useMemo(() => {
+    const copy = [...view.myHand];
+    if (sortMode === 'suit') {
+      copy.sort((a, b) => {
+        const sDiff = (SUIT_ORDER[a.suit] ?? 9) - (SUIT_ORDER[b.suit] ?? 9);
+        if (sDiff !== 0) return sDiff;
+        return a.rank - b.rank;
+      });
+    } else if (sortMode === 'rank') {
+      copy.sort((a, b) => {
+        if (a.rank !== b.rank) return a.rank - b.rank;
+        return (SUIT_ORDER[a.suit] ?? 9) - (SUIT_ORDER[b.suit] ?? 9);
+      });
+    }
+    return copy;
+  }, [view.myHand, sortMode]);
+
+  const getSpecialBadge = (
+    card: Card,
+    isOnTable = false
+  ): 'asso-high' | 'asso-low' | 'settebello' | null => {
+    if (view.gameType === 'bisca' && isAssoDiDenari(card) && isOnTable) {
+      const choice = bisca?.currentTrickAssoChoice;
+      if (choice === 'highest') return 'asso-high';
+      if (choice === 'lowest') return 'asso-low';
     }
     if (view.gameType === 'scopa' && card.suit === 'denari' && card.rank === 7) {
       return 'settebello';
@@ -212,9 +277,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (view.gameType === 'durak' && view.specific.durak?.finishedPlayerIds.includes(p.id)) {
       return 'Salvo';
     }
-    if (view.gameType === 'bisca' && view.specific.bisca) {
-      const bid = view.specific.bisca.bids[p.id];
-      const tricks = view.specific.bisca.tricksWon[p.id] ?? 0;
+    if (view.gameType === 'bisca' && bisca) {
+      if (bisca.eliminatedPlayerIds.includes(p.id)) return undefined;
+      const bid = bisca.bids[p.id];
+      const tricks = bisca.tricksWon[p.id] ?? 0;
       if (bid === null || bid === undefined) return 'Attesa';
       return `Prese ${tricks}/${bid}`;
     }
@@ -240,7 +306,8 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
       if (view.currentTurnPlayerId === p.id) {
         if (view.phase === 'bidding') return p.id === myPlayerId ? 'Offri' : 'Asta';
-        if (view.phase === 'calling_card') return 'Sceglie';
+        if (view.phase === 'calling_card') return 'Chiama';
+        if (view.phase === 'choosing_trump') return 'Briscola';
         return p.id === myPlayerId ? 'Tocca a te' : 'Turno';
       }
       return null;
@@ -252,7 +319,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         return view.specific.durak.defenderTaking ? 'Raccoglie' : 'Difende';
       }
     }
-    if (view.gameType === 'bisca' && view.specific.bisca?.dealerId === p.id) {
+    if (view.gameType === 'bisca' && bisca?.dealerId === p.id) {
       return 'Mazziere';
     }
     if (view.currentTurnPlayerId === p.id) {
@@ -266,6 +333,12 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const handleTapHandCard = (card: Card) => {
     if (!playableSet.has(card.id)) return;
+
+    // Bisca: when playing Asso di Denari in a normal (visible) round, ask on the spot: MAX or ZERO!
+    if (view.gameType === 'bisca' && isAssoDiDenari(card) && !isBlindBiscaRound) {
+      setPendingBiscaAssoCardId((prev) => (prev === card.id ? null : card.id));
+      return;
+    }
 
     if (
       view.gameType === 'durak' &&
@@ -287,6 +360,17 @@ export const GameTable: React.FC<GameTableProps> = ({
     onSendAction({ type: 'PLAY_CARD', cardId: card.id });
   };
 
+  const handleConfirmBiscaAsso = (value: BiscaAssoDenariRule) => {
+    if (view.phase === 'choosing_asso') {
+      onSendAction({ type: 'BISCA_CHOOSE_ASSO', value });
+      return;
+    }
+    if (pendingBiscaAssoCardId) {
+      onSendAction({ type: 'PLAY_CARD', cardId: pendingBiscaAssoCardId, assoValue: value });
+      setPendingBiscaAssoCardId(null);
+    }
+  };
+
   const handleDurakTargetAttack = (pairIdx: number) => {
     if (!selectedDefenseCardId || !view.specific.durak) return;
     const validTargets =
@@ -300,8 +384,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     setSelectedDefenseCardId(null);
   };
 
-  const visualTrumpSuit = view.trumpSuit ? resolveVisualSuit(view.trumpSuit, deckStyle) : null;
-  const handCount = view.myHand.length;
+  const handCount = displayedHand.length;
   const isCompactHand = isShortHeight || handCount >= 7 || width < 350;
   const handCardSize = isCompactHand ? 'sm' : 'md';
   const trickCards = view.specific.tableCards ?? [];
@@ -318,6 +401,12 @@ export const GameTable: React.FC<GameTableProps> = ({
     view.gameType === 'briscola5' ||
     view.gameType === 'tressette' ||
     view.gameType === 'bisca';
+
+  const showBiscaAssoPicker =
+    Boolean(pendingBiscaAssoCardId) ||
+    (view.gameType === 'bisca' &&
+      view.phase === 'choosing_asso' &&
+      bisca?.pendingAssoChoicePlayerId === myPlayerId);
 
   return (
     <View style={styles.root}>
@@ -343,45 +432,17 @@ export const GameTable: React.FC<GameTableProps> = ({
               <View style={styles.hudDot} />
               <Text style={styles.gameBadgeRound} numberOfLines={1}>
                 Mano {view.roundNumber}
-                {view.gameType === 'bisca' && view.specific.bisca
-                  ? `/${view.specific.bisca.totalRounds}`
-                  : ''}
               </Text>
             </View>
 
-            {view.gameType === 'bisca' && view.specific.bisca && (
-              <View
-                style={[
-                  styles.assoChip,
-                  view.specific.bisca.assoDenariRule === 'highest'
-                    ? styles.assoChipHigh
-                    : styles.assoChipLow,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.assoChipText,
-                    {
-                      color:
-                        view.specific.bisca.assoDenariRule === 'highest'
-                          ? COLORS.goldBright
-                          : '#FCA5A5',
-                    },
-                  ]}
-                >
-                  A♦ {view.specific.bisca.assoDenariRule === 'highest' ? 'MAX' : 'MIN'}
-                </Text>
+            {view.gameType === 'bisca' && (
+              <View style={styles.suitHierarchyChip}>
+                <Text style={styles.suitHierarchyText}>♦&gt;♠&gt;♥&gt;♣</Text>
               </View>
             )}
           </View>
 
           <View style={styles.hudRight}>
-            <Pressable onPress={onToggleDeckStyle} style={styles.deckTogglePill}>
-              <Text style={styles.deckToggleText}>
-                {deckStyle === 'trevigiane' ? 'Trevisane' : 'Francesi'}
-              </Text>
-            </Pressable>
-
             <Pressable onPress={onToggleMute} style={styles.hudCircleBtn}>
               <Ionicons
                 name={soundMuted ? 'volume-mute' : 'volume-high'}
@@ -402,11 +463,16 @@ export const GameTable: React.FC<GameTableProps> = ({
             <PlayerSeat
               key={opp.id}
               player={opp}
+              isTeammate={opp.id === teammateId}
               isCurrentTurn={view.currentTurnPlayerId === opp.id}
               isThinking={view.thinkingBotId === opp.id}
+              eliminated={Boolean(bisca?.eliminatedPlayerIds.includes(opp.id))}
               roleBadge={getPlayerRoleBadge(opp)}
               cardCount={view.handCounts[opp.id]}
               statusText={getPlayerStatusText(opp)}
+              blindCard={
+                isBlindBiscaRound ? bisca?.blindVisibleOpponentCards[opp.id] ?? null : null
+              }
               videoStream={remoteStreams[opp.id]}
               layout={opponents.length === 1 ? 'horizontal' : 'top-compact'}
               dense={opponents.length >= 4}
@@ -414,48 +480,58 @@ export const GameTable: React.FC<GameTableProps> = ({
           ))}
         </View>
 
-        {/* Full-Width Open Center Play Arena (no side seats!) */}
+        {/* Full-Width Open Center Play Arena */}
         <View style={styles.centerArena}>
-          {/* Briscola a 5 Called Card Banner (once chosen) */}
+          {/* Briscola a 5 Called Card & Trump Status Banner */}
           {view.gameType === 'briscola5' && briscola5?.calledCard && (
             <View style={styles.b5InfoStrip}>
               <View style={styles.b5CallPill}>
-                <SuitSymbol
-                  suit={resolveVisualSuit(briscola5.calledCard.suit, deckStyle)}
-                  size={15}
-                />
+                <SuitSymbol suit={briscola5.calledCard.suit as ItalianSuit} size={15} />
                 <Text style={styles.b5CallText}>
-                  {getCardFullNameIT(briscola5.calledCard)} · a {briscola5.highestBid}
+                  Compagno: {getCardFullNameIT(briscola5.calledCard)} · {briscola5.highestBid}
                 </Text>
               </View>
+
+              {view.trumpSuit ? (
+                <View style={styles.b5TrumpPill}>
+                  <SuitSymbol suit={view.trumpSuit as ItalianSuit} size={14} />
+                  <Text style={styles.b5TrumpText}>
+                    Briscola: {SUIT_NAMES_IT[view.trumpSuit as ItalianSuit]}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.b5NoTrumpPill}>
+                  <Text style={styles.b5NoTrumpText}>1° giro senza briscola</Text>
+                </View>
+              )}
+
               {briscola5.partnerId === myPlayerId &&
                 !briscola5.partnerRevealed &&
                 !briscola5.isSoloCall && (
                   <View style={styles.b5SecretBadge}>
-                    <Ionicons name="eye-off-outline" size={12} color="#1A1405" />
+                    <Ionicons name="eye-off-outline" size={12} color="#041C29" />
                     <Text style={styles.b5SecretText}>Sei il Socio segreto</Text>
                   </View>
                 )}
             </View>
           )}
 
-          {/* Classic Italian Deck + Sideways Tucked Briscola (hidden for Briscola a 5 where all 40 cards are dealt) */}
+          {/* Classic Italian Deck + Sideways Tucked Briscola */}
           {view.gameType !== 'briscola5' &&
-            (view.deckCount > 0 || view.trumpCard || visualTrumpSuit) && (
+            (view.deckCount > 0 || view.trumpCard || view.trumpSuit) && (
               <View style={styles.deckBar}>
                 {view.deckCount > 0 && view.trumpCard ? (
                   <View style={styles.deckWithTrump}>
                     <View style={styles.trumpUnderneath}>
                       <PlayingCard
                         card={view.trumpCard}
-                        deckStyle={deckStyle}
                         size="xs"
                         specialBadge={getSpecialBadge(view.trumpCard)}
                         rotated
                       />
                     </View>
                     <View style={styles.deckStackFront}>
-                      <PlayingCard faceDown deckStyle={deckStyle} size="xs" />
+                      <PlayingCard faceDown size="xs" />
                       <View style={styles.deckCountBadge}>
                         <Text style={styles.deckCountText}>{view.deckCount}</Text>
                       </View>
@@ -465,7 +541,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <View style={styles.deckSimpleRow}>
                     {view.deckCount > 0 && (
                       <View style={styles.deckStackFront}>
-                        <PlayingCard faceDown deckStyle={deckStyle} size="xs" />
+                        <PlayingCard faceDown size="xs" />
                         <View style={styles.deckCountBadge}>
                           <Text style={styles.deckCountText}>{view.deckCount}</Text>
                         </View>
@@ -476,17 +552,18 @@ export const GameTable: React.FC<GameTableProps> = ({
                       <View style={styles.trumpSoloWrap}>
                         <PlayingCard
                           card={view.trumpCard}
-                          deckStyle={deckStyle}
                           size="xs"
                           specialBadge={getSpecialBadge(view.trumpCard)}
                           highlighted
                         />
                         <Text style={styles.trumpCaption}>Briscola</Text>
                       </View>
-                    ) : visualTrumpSuit ? (
+                    ) : view.trumpSuit ? (
                       <View style={styles.trumpSuitChip}>
-                        <SuitSymbol suit={visualTrumpSuit} size={16} />
-                        <Text style={styles.trumpSuitChipLabel}>Briscola</Text>
+                        <SuitSymbol suit={view.trumpSuit as ItalianSuit} size={16} />
+                        <Text style={styles.trumpSuitChipLabel}>
+                          Briscola: {SUIT_NAMES_IT[view.trumpSuit as ItalianSuit] ?? view.trumpSuit}
+                        </Text>
                       </View>
                     ) : null}
                   </View>
@@ -510,7 +587,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               </View>
             )}
 
-          {/* Trick-taking Games (Briscola, Briscola a 5, Tressette, Bisca) — Organized Horizontal/Grid Rows */}
+          {/* Trick-taking Games — Organized Horizontal/Grid Rows */}
           {isTrickGame && (
             <View style={styles.trickContainer}>
               {trickCards.length === 0 ? (
@@ -521,14 +598,20 @@ export const GameTable: React.FC<GameTableProps> = ({
                         ? briscola5 && briscola5.highestBid > 0
                           ? `Asta attuale: ${briscola5.highestBid} (${room.players.find((p) => p.id === briscola5.highestBidderId)?.nickname ?? ''})`
                           : 'Asta in corso · apertura minima 61'
-                        : 'Dichiarazioni in corso...'
+                        : isBlindBiscaRound
+                          ? 'Mano al buio: guarda le carte in alto e dichiara!'
+                          : 'Dichiarazioni in corso...'
                       : view.phase === 'calling_card'
                         ? isMyTurn
-                          ? 'Scegli qui sotto la carta da chiamare'
-                          : `${room.players.find((p) => p.id === briscola5?.callerId)?.nickname ?? 'Il chiamante'} sta scegliendo la carta...`
-                        : isMyTurn
-                          ? 'Tocca una carta per giocarla'
-                          : 'In attesa della giocata...'}
+                          ? 'Scegli qui sotto la carta del Compagno'
+                          : `${room.players.find((p) => p.id === briscola5?.callerId)?.nickname ?? 'Il chiamante'} sceglie il Compagno...`
+                        : view.phase === 'choosing_trump'
+                          ? isMyTurn
+                            ? '1° giro finito! Scegli il seme di Briscola'
+                            : `${room.players.find((p) => p.id === briscola5?.callerId)?.nickname ?? 'Il chiamante'} sta scegliendo la Briscola...`
+                          : isMyTurn
+                            ? 'Tocca una carta per giocarla'
+                            : 'In attesa della giocata...'}
                   </Text>
                 </View>
               ) : (
@@ -540,30 +623,37 @@ export const GameTable: React.FC<GameTableProps> = ({
                         const p = room.players.find((pl) => pl.id === tc.playerId);
                         const tilt = TRICK_TILTS[globalIdx % TRICK_TILTS.length];
                         const isMine = tc.playerId === myPlayerId;
+                        const isMate = tc.playerId === teammateId;
                         return (
                           <View key={tc.card.id} style={styles.trickSlot}>
                             <View style={{ transform: [{ rotate: tilt }] }}>
                               <PlayingCard
                                 card={tc.card}
-                                deckStyle={deckStyle}
                                 size={centerCardSize}
-                                specialBadge={getSpecialBadge(tc.card)}
+                                teammateHighlight={isMate}
+                                specialBadge={getSpecialBadge(tc.card, true)}
                               />
                             </View>
                             <View
                               style={[
                                 styles.trickOwnerPill,
                                 isMine && styles.trickOwnerPillMe,
+                                isMate && styles.trickOwnerPillMate,
                               ]}
                             >
                               <Text
                                 style={[
                                   styles.trickOwnerText,
                                   isMine && { color: COLORS.goldBright },
+                                  isMate && { color: '#7DD3FC' },
                                 ]}
                                 numberOfLines={1}
                               >
-                                {isMine ? 'Tu' : p?.nickname ?? ''}
+                                {isMine
+                                  ? 'Tu'
+                                  : isMate
+                                    ? `${p?.nickname ?? ''} · Comp.`
+                                    : p?.nickname ?? ''}
                               </Text>
                             </View>
                           </View>
@@ -586,7 +676,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   const pl = room.players.find((x) => x.id === d.playerId);
                   return (
                     <View key={d.card.id} style={styles.drawnMiniItem}>
-                      <PlayingCard card={d.card} deckStyle={deckStyle} size="xs" />
+                      <PlayingCard card={d.card} size="xs" />
                       <Text style={styles.drawnMiniName} numberOfLines={1}>
                         {pl?.nickname}
                       </Text>
@@ -608,16 +698,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <PlayingCard
                     key={card.id}
                     card={card}
-                    deckStyle={deckStyle}
                     size="sm"
-                    specialBadge={getSpecialBadge(card)}
+                    specialBadge={getSpecialBadge(card, true)}
                   />
                 ))
               )}
             </View>
           )}
 
-          {/* Durak Attack/Defense Pairs */}
+          {/* Durak Attack/Defense Pairs (Carte Trevisane!) */}
           {view.gameType === 'durak' && view.specific.durak && (
             <View style={styles.durakArena}>
               {view.specific.durak.boutPairs.length === 0 ? (
@@ -646,17 +735,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                       >
                         <PlayingCard
                           card={pair.attack}
-                          deckStyle={deckStyle}
                           size="sm"
                           highlighted={isTargetable}
                         />
                         {pair.defense && (
                           <View style={styles.durakDefenseOverlay}>
-                            <PlayingCard
-                              card={pair.defense}
-                              deckStyle={deckStyle}
-                              size="sm"
-                            />
+                            <PlayingCard card={pair.defense} size="sm" />
                           </View>
                         )}
                       </Pressable>
@@ -704,6 +788,29 @@ export const GameTable: React.FC<GameTableProps> = ({
             </Animated.View>
           )}
         </View>
+
+        {/* BISCA — Live On-The-Spot Asso di Denari Choice (MAX vs ZERO) */}
+        {showBiscaAssoPicker && (
+          <View style={styles.assoChoicePanel}>
+            <Text style={styles.auctionTitle}>
+              Asso di Denari! Quanto vuoi che valga ora?
+            </Text>
+            <View style={styles.assoChoiceRow}>
+              <Pressable
+                onPress={() => handleConfirmBiscaAsso('highest')}
+                style={styles.assoMaxBtn}
+              >
+                <Text style={styles.assoMaxBtnText}>Prende tutto (MAX)</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => handleConfirmBiscaAsso('lowest')}
+                style={styles.assoZeroBtn}
+              >
+                <Text style={styles.assoZeroBtnText}>Vale zero (MIN)</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
 
         {/* BRISCOLA A 5 — Floating Voice + Touch Auction Panel */}
         {isMyBriscola5AuctionTurn && briscola5 && (
@@ -800,22 +907,22 @@ export const GameTable: React.FC<GameTableProps> = ({
           </View>
         )}
 
-        {/* BRISCOLA A 5 — Floating Card-Call Selector for Auction Winner */}
+        {/* BRISCOLA A 5 — Phase 2: Choose Partner Card (BEFORE Trick 1!) */}
         {view.gameType === 'briscola5' &&
           view.phase === 'calling_card' &&
           isMyTurn && (
             <View style={styles.callCardPanel}>
               <View style={styles.callHeader}>
                 <Text style={styles.auctionTitle}>
-                  Scegli la carta del Socio (Briscola)
+                  Chi è il tuo Compagno? (Briscola dopo il 1° giro)
                 </Text>
                 {myHandIdSet.has(`${callSuit}-${callRank}`) && (
-                  <Text style={styles.soloWarnText}>In mano (giochi da solo)</Text>
+                  <Text style={styles.soloWarnText}>In mano (solo)</Text>
                 )}
               </View>
 
               <View style={styles.suitPickRow}>
-                {ITALIAN_SUITS.map((s) => {
+                {DISPLAY_SUITS.map((s) => {
                   const active = callSuit === s;
                   return (
                     <Pressable
@@ -823,7 +930,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       onPress={() => setCallSuit(s)}
                       style={[styles.suitPickBtn, active && styles.suitPickBtnActive]}
                     >
-                      <SuitSymbol suit={resolveVisualSuit(s, deckStyle)} size={16} />
+                      <SuitSymbol suit={s} size={15} />
                       <Text
                         style={[
                           styles.suitPickText,
@@ -892,17 +999,48 @@ export const GameTable: React.FC<GameTableProps> = ({
             </View>
           )}
 
+        {/* BRISCOLA A 5 — Phase 4: Choose Briscola Suit AFTER Trick 1! */}
+        {view.gameType === 'briscola5' &&
+          view.phase === 'choosing_trump' &&
+          isMyTurn && (
+            <View style={styles.callCardPanel}>
+              <Text style={styles.auctionTitle}>
+                1° giro completato! Scegli il seme di Briscola:
+              </Text>
+              <View style={styles.suitPickRow}>
+                {ITALIAN_SUITS.map((s) => (
+                  <Pressable
+                    key={s}
+                    onPress={() =>
+                      onSendAction({ type: 'BRISCOLA5_CHOOSE_TRUMP', suit: s })
+                    }
+                    style={[styles.suitPickBtn, styles.suitPickBtnGold]}
+                  >
+                    <SuitSymbol suit={s} size={18} />
+                    <Text style={[styles.suitPickText, { color: COLORS.goldBright }]}>
+                      {SUIT_NAMES_IT[s]}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          )}
+
         {/* Floating Bisca Bidding Strip */}
         {view.gameType === 'bisca' &&
           view.phase === 'bidding' &&
           isMyTurn &&
-          view.specific.bisca && (
+          bisca && (
             <View style={styles.biscaBidStrip}>
               <View style={styles.biscaBidHeader}>
-                <Text style={styles.biscaBidTitle}>Quante prese dichiari?</Text>
-                {view.specific.bisca.forbiddenBid !== null && (
+                <Text style={styles.biscaBidTitle}>
+                  {isBlindBiscaRound
+                    ? 'Mano al buio: quante prese fai? (0 o 1)'
+                    : 'Quante prese dichiari?'}
+                </Text>
+                {bisca.forbiddenBid !== null && (
                   <Text style={styles.biscaBidHookNote}>
-                    No {view.specific.bisca.forbiddenBid}
+                    Vietato: {bisca.forbiddenBid}
                   </Text>
                 )}
               </View>
@@ -912,9 +1050,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                 contentContainerStyle={styles.biscaBidRow}
               >
                 {Array.from(
-                  { length: view.specific.bisca.cardsThisRound + 1 },
+                  { length: bisca.cardsThisRound + 1 },
                   (_, n) => {
-                    const forbidden = view.specific.bisca?.forbiddenBid === n;
+                    const forbidden = bisca.forbiddenBid === n;
                     return (
                       <Pressable
                         key={n}
@@ -941,15 +1079,55 @@ export const GameTable: React.FC<GameTableProps> = ({
             </View>
           )}
 
-        {/* Sleek Floating Action Ticker */}
-        <View style={styles.tickerWrap}>
-          <View style={[styles.tickerPill, isMyTurn && styles.tickerPillActive]}>
+        {/* Ticker + Hand Sort Controls Row */}
+        <View style={styles.tickerSortRow}>
+          <View
+            style={[
+              styles.tickerPill,
+              isMyTurn && styles.tickerPillActive,
+              lastActorIsTeammate && styles.tickerPillMate,
+            ]}
+          >
+            {lastActorIsTeammate && (
+              <Text style={styles.tickerMateTag}>COMPAGNO · </Text>
+            )}
             <Text style={styles.tickerText} numberOfLines={2}>
               {selectedDefenseCardId
                 ? 'Tocca la carta evidenziata sul tavolo da battere'
                 : view.lastActionText}
             </Text>
           </View>
+
+          {handCount > 1 && !isBlindBiscaRound && (
+            <View style={styles.sortGroup}>
+              <Pressable
+                onPress={() => setSortMode((m) => (m === 'suit' ? 'none' : 'suit'))}
+                style={[styles.sortPill, sortMode === 'suit' && styles.sortPillActive]}
+              >
+                <Text
+                  style={[
+                    styles.sortPillText,
+                    sortMode === 'suit' && styles.sortPillTextActive,
+                  ]}
+                >
+                  Seme
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setSortMode((m) => (m === 'rank' ? 'none' : 'rank'))}
+                style={[styles.sortPill, sortMode === 'rank' && styles.sortPillActive]}
+              >
+                <Text
+                  style={[
+                    styles.sortPillText,
+                    sortMode === 'rank' && styles.sortPillTextActive,
+                  ]}
+                >
+                  N°
+                </Text>
+              </Pressable>
+            </View>
+          )}
         </View>
 
         {/* Tactile Player Hand Directly Over the Emerald Felt */}
@@ -960,6 +1138,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 player={me}
                 isMe
                 isCurrentTurn={isMyTurn}
+                eliminated={Boolean(bisca?.eliminatedPlayerIds.includes(me.id))}
                 roleBadge={getPlayerRoleBadge(me)}
                 statusText={getPlayerStatusText(me)}
                 videoStream={localStream}
@@ -970,18 +1149,19 @@ export const GameTable: React.FC<GameTableProps> = ({
 
           {useFanLayout ? (
             <View style={styles.fanRow}>
-              {view.myHand.map((card, idx) => {
+              {displayedHand.map((card, idx) => {
                 const isPlayable = playableSet.has(card.id);
-                const isSelected = selectedDefenseCardId === card.id;
+                const isSelected =
+                  selectedDefenseCardId === card.id || pendingBiscaAssoCardId === card.id;
                 const shouldDim =
                   view.phase === 'playing' &&
                   view.playableCardIds.length > 0 &&
                   !isPlayable;
                 const mid = (handCount - 1) / 2;
                 const offset = idx - mid;
-                const angle = handCount <= 1 ? 0 : offset * (handCount <= 3 ? 4.2 : 3.2);
-                const arcY = Math.abs(offset) * Math.abs(offset) * 1.8 - (isPlayable ? 5 : 0);
-                const overlap = handCount >= 5 ? -10 : handCount === 4 ? -4 : 4;
+                const angle = handCount <= 1 ? 0 : offset * (handCount <= 3 ? 4 : 3);
+                const arcY = Math.abs(offset) * Math.abs(offset) * 1.6 - (isPlayable ? 5 : 0);
+                const overlap = handCount >= 5 ? -10 : handCount === 4 ? -4 : 6;
 
                 return (
                   <View
@@ -994,12 +1174,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                   >
                     <PlayingCard
                       card={card}
-                      deckStyle={deckStyle}
+                      faceDown={isBlindBiscaRound}
                       size={handCardSize}
                       playable={isPlayable}
                       selected={isSelected}
                       dimmed={shouldDim}
-                      specialBadge={getSpecialBadge(card)}
+                      specialBadge={isBlindBiscaRound ? null : getSpecialBadge(card, false)}
                       enterDelayMs={idx * 24}
                       onPress={isPlayable ? () => handleTapHandCard(card) : undefined}
                     />
@@ -1013,9 +1193,10 @@ export const GameTable: React.FC<GameTableProps> = ({
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.handScroll}
             >
-              {view.myHand.map((card, idx) => {
+              {displayedHand.map((card, idx) => {
                 const isPlayable = playableSet.has(card.id);
-                const isSelected = selectedDefenseCardId === card.id;
+                const isSelected =
+                  selectedDefenseCardId === card.id || pendingBiscaAssoCardId === card.id;
                 const shouldDim =
                   view.phase === 'playing' &&
                   view.playableCardIds.length > 0 &&
@@ -1030,12 +1211,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                   >
                     <PlayingCard
                       card={card}
-                      deckStyle={deckStyle}
+                      faceDown={isBlindBiscaRound}
                       size={handCardSize}
                       playable={isPlayable}
                       selected={isSelected}
                       dimmed={shouldDim}
-                      specialBadge={getSpecialBadge(card)}
+                      specialBadge={isBlindBiscaRound ? null : getSpecialBadge(card, false)}
                       enterDelayMs={idx * 18}
                       onPress={isPlayable ? () => handleTapHandCard(card) : undefined}
                     />
@@ -1079,6 +1260,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 player={me}
                 isMe
                 isCurrentTurn={isMyTurn}
+                eliminated={Boolean(bisca?.eliminatedPlayerIds.includes(me.id))}
                 roleBadge={getPlayerRoleBadge(me)}
                 statusText={getPlayerStatusText(me)}
                 videoStream={localStream}
@@ -1119,7 +1301,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           visible={view.phase === 'choosing_capture'}
           playedCard={view.specific.pendingCaptureChoices.playedCard}
           options={view.specific.pendingCaptureChoices.options}
-          deckStyle={deckStyle}
+          deckStyle="trevigiane"
           onSelect={(optionIndex) =>
             onSendAction({ type: 'CHOOSE_CAPTURE', optionIndex })
           }
@@ -1221,36 +1403,18 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
-  assoChip: {
-    paddingHorizontal: 7,
-    paddingVertical: 4,
+  suitHierarchyChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
     borderRadius: RADIUS.full,
-    borderWidth: 1,
-  },
-  assoChipHigh: {
     backgroundColor: 'rgba(227, 182, 91, 0.18)',
-    borderColor: COLORS.gold,
-  },
-  assoChipLow: {
-    backgroundColor: 'rgba(224, 85, 85, 0.22)',
-    borderColor: COLORS.danger,
-  },
-  assoChipText: {
-    fontSize: 10,
-    fontWeight: '900',
-  },
-  deckTogglePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: RADIUS.full,
-    backgroundColor: 'rgba(227, 182, 91, 0.16)',
     borderWidth: 1,
     borderColor: 'rgba(227, 182, 91, 0.45)',
   },
-  deckToggleText: {
+  suitHierarchyText: {
     color: COLORS.goldBright,
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 10,
+    fontWeight: '900',
   },
   topOpponentsRow: {
     flexDirection: 'row',
@@ -1265,7 +1429,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
+    gap: 9,
     paddingHorizontal: 10,
   },
   b5InfoStrip: {
@@ -1278,9 +1442,9 @@ const styles = StyleSheet.create({
   b5CallPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 5,
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4.5,
     borderRadius: RADIUS.full,
     backgroundColor: 'rgba(6, 22, 15, 0.78)',
     borderWidth: 1,
@@ -1288,7 +1452,36 @@ const styles = StyleSheet.create({
   },
   b5CallText: {
     color: COLORS.goldBright,
-    fontSize: 11.5,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  b5TrumpPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(227, 182, 91, 0.20)',
+    borderWidth: 1,
+    borderColor: COLORS.gold,
+  },
+  b5TrumpText: {
+    color: COLORS.goldBright,
+    fontSize: 10.5,
+    fontWeight: '900',
+  },
+  b5NoTrumpPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+  },
+  b5NoTrumpText: {
+    color: COLORS.textSecondary,
+    fontSize: 10.5,
     fontWeight: '800',
   },
   b5SecretBadge: {
@@ -1298,10 +1491,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.gold,
+    backgroundColor: '#38BDF8',
   },
   b5SecretText: {
-    color: '#1A1405',
+    color: '#041C29',
     fontSize: 10.5,
     fontWeight: '900',
   },
@@ -1315,12 +1508,12 @@ const styles = StyleSheet.create({
   deckWithTrump: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingRight: 26,
+    paddingRight: 28,
     position: 'relative',
   },
   trumpUnderneath: {
     position: 'absolute',
-    right: -2,
+    right: -4,
     zIndex: 1,
   },
   deckStackFront: {
@@ -1408,7 +1601,7 @@ const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 110,
+    minHeight: 112,
   },
   trickRowsStack: {
     alignItems: 'center',
@@ -1430,18 +1623,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 2.5,
     borderRadius: RADIUS.full,
-    backgroundColor: 'rgba(6, 22, 15, 0.76)',
+    backgroundColor: 'rgba(6, 22, 15, 0.78)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.12)',
   },
   trickOwnerPillMe: {
-    borderColor: 'rgba(227, 182, 91, 0.50)',
+    borderColor: 'rgba(227, 182, 91, 0.55)',
+  },
+  trickOwnerPillMate: {
+    borderColor: '#38BDF8',
+    backgroundColor: 'rgba(12, 46, 62, 0.88)',
   },
   trickOwnerText: {
     color: COLORS.textPrimary,
     fontSize: 10.5,
     fontWeight: '800',
-    maxWidth: 78,
+    maxWidth: 96,
   },
   emptyFeltPrompt: {
     paddingHorizontal: 16,
@@ -1452,7 +1649,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.10)',
   },
   emptyFeltText: {
-    color: 'rgba(244, 247, 244, 0.82)',
+    color: 'rgba(244, 247, 244, 0.85)',
     fontSize: 12.5,
     fontWeight: '600',
     textAlign: 'center',
@@ -1558,6 +1755,48 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '900',
     letterSpacing: 0.4,
+  },
+  // Bisca live Asso di Denari choice panel
+  assoChoicePanel: {
+    marginHorizontal: 12,
+    marginBottom: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: RADIUS.xl,
+    backgroundColor: 'rgba(6, 22, 15, 0.94)',
+    borderWidth: 1.4,
+    borderColor: COLORS.gold,
+    gap: 8,
+  },
+  assoChoiceRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  assoMaxBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: RADIUS.lg,
+    backgroundColor: COLORS.gold,
+    alignItems: 'center',
+  },
+  assoMaxBtnText: {
+    color: '#1A1405',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  assoZeroBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: RADIUS.lg,
+    backgroundColor: 'rgba(224, 85, 85, 0.25)',
+    borderWidth: 1.2,
+    borderColor: COLORS.danger,
+    alignItems: 'center',
+  },
+  assoZeroBtnText: {
+    color: '#FCA5A5',
+    fontSize: 13,
+    fontWeight: '900',
   },
   // Briscola a 5 Auction Panel
   auctionPanel: {
@@ -1691,7 +1930,7 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '800',
   },
-  // Briscola a 5 Call Card Panel
+  // Briscola a 5 Call Card & Choose Trump Panel
   callCardPanel: {
     marginHorizontal: 10,
     marginBottom: 4,
@@ -1723,7 +1962,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: RADIUS.md,
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderWidth: 1,
@@ -1732,6 +1971,11 @@ const styles = StyleSheet.create({
   suitPickBtnActive: {
     backgroundColor: 'rgba(227, 182, 91, 0.20)',
     borderColor: COLORS.gold,
+  },
+  suitPickBtnGold: {
+    backgroundColor: 'rgba(227, 182, 91, 0.18)',
+    borderColor: 'rgba(227, 182, 91, 0.55)',
+    paddingVertical: 10,
   },
   suitPickText: {
     color: COLORS.textSecondary,
@@ -1780,7 +2024,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: RADIUS.xl,
-    backgroundColor: 'rgba(6, 22, 15, 0.86)',
+    backgroundColor: 'rgba(6, 22, 15, 0.88)',
     borderWidth: 1.2,
     borderColor: 'rgba(227, 182, 91, 0.55)',
     gap: 8,
@@ -1792,7 +2036,7 @@ const styles = StyleSheet.create({
   },
   biscaBidTitle: {
     color: COLORS.goldBright,
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   biscaBidHookNote: {
@@ -1826,33 +2070,74 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     textDecorationLine: 'line-through',
   },
-  tickerWrap: {
+  // Ticker + Hand Sort Controls
+  tickerSortRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    marginBottom: 4,
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    gap: 8,
+    marginBottom: 2,
   },
   tickerPill: {
-    paddingHorizontal: 14,
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: RADIUS.full,
-    backgroundColor: 'rgba(6, 22, 15, 0.62)',
+    backgroundColor: 'rgba(6, 22, 15, 0.66)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.10)',
-    maxWidth: '94%',
   },
   tickerPillActive: {
     borderColor: 'rgba(227, 182, 91, 0.45)',
-    backgroundColor: 'rgba(13, 39, 27, 0.78)',
+    backgroundColor: 'rgba(13, 39, 27, 0.80)',
+  },
+  tickerPillMate: {
+    borderColor: '#38BDF8',
+    backgroundColor: 'rgba(12, 46, 62, 0.88)',
+  },
+  tickerMateTag: {
+    color: '#7DD3FC',
+    fontSize: 10.5,
+    fontWeight: '900',
   },
   tickerText: {
     color: COLORS.textPrimary,
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '700',
     textAlign: 'center',
+    flexShrink: 1,
+  },
+  sortGroup: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  sortPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(6, 22, 15, 0.68)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  sortPillActive: {
+    backgroundColor: 'rgba(227, 182, 91, 0.24)',
+    borderColor: COLORS.gold,
+  },
+  sortPillText: {
+    color: COLORS.textSecondary,
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  sortPillTextActive: {
+    color: COLORS.goldBright,
   },
   handDock: {
-    paddingTop: 6,
-    paddingBottom: 4,
+    paddingTop: 5,
+    paddingBottom: 3,
     alignItems: 'center',
     justifyContent: 'center',
   },

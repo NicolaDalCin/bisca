@@ -74,6 +74,13 @@ export function sampleDeterminization(
     hands[opp.id] = picked;
   }
 
+  // Remaining unknown cards: first fill observer's hidden hand (e.g., Bisca 1-card blind round!)
+  const obsTarget = obs.handCounts[obs.observerId] ?? obs.myHand.length;
+  while (hands[obs.observerId].length < obsTarget && pool.length > 0) {
+    const [card] = pool.splice(0, 1);
+    hands[obs.observerId].push(card);
+  }
+
   // Remaining unknown cards form the shuffled hidden draw pile
   const deck = shuffleDeck(pool, rng);
   if (obs.deckCount > 0 && obs.bottomTrumpCard) {

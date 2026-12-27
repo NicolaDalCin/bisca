@@ -8,19 +8,24 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
-import { BOT_DIFFICULTY_LABELS, BotDifficulty, Player } from '@bisca/shared';
+import { BOT_DIFFICULTY_LABELS, BotDifficulty, Card, Player } from '@bisca/shared';
 import { NativeRTCView } from '../../p2p/webrtcNative';
 import { COLORS, RADIUS } from '../../theme/tokens';
+import { PlayingCard } from '../cards/PlayingCard';
 
 interface PlayerSeatProps {
   player: Player;
   isMe?: boolean;
+  isTeammate?: boolean;
   isCurrentTurn: boolean;
   isThinking?: boolean;
+  eliminated?: boolean;
   roleBadge?: string | null;
   cardCount?: number;
-  /** Public non-point status only (e.g., Bisca "Prese 1/2", Briscola a 5 "Asta 68" / "Passo", Durak "Salvo"). Never show live points. */
+  /** Public non-point status only (e.g., Bisca "Prese 1/2", Briscola a 5 "Chiama 68" / "Passato", Durak "Salvo"). */
   statusText?: string;
+  /** On Bisca 1-card blind round, displays this opponent's visible Trevisane card! */
+  blindCard?: Card | null;
   videoStream?: any | null;
   layout?: 'horizontal' | 'top-compact';
   dense?: boolean;
@@ -35,11 +40,14 @@ function getBotBadgeColor(diff?: BotDifficulty): string {
 export const PlayerSeat: React.FC<PlayerSeatProps> = ({
   player,
   isMe = false,
+  isTeammate = false,
   isCurrentTurn,
   isThinking = false,
+  eliminated = false,
   roleBadge,
   cardCount,
   statusText,
+  blindCard,
   videoStream,
   layout = 'horizontal',
   dense = false,
@@ -70,6 +78,14 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
     opacity: pulse.value,
   }));
 
+  const avatarBorderColor = isCurrentTurn
+    ? COLORS.goldBright
+    : isTeammate
+      ? '#38BDF8'
+      : speakingActive
+        ? COLORS.success
+        : 'rgba(255,255,255,0.22)';
+
   const avatarNode = (
     <View
       style={[
@@ -78,12 +94,8 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
           width: avatarSize,
           height: avatarSize,
           borderRadius: showVideo ? 10 : avatarSize / 2,
-          borderColor: isCurrentTurn
-            ? COLORS.goldBright
-            : speakingActive
-              ? COLORS.success
-              : 'rgba(255,255,255,0.22)',
-          borderWidth: isCurrentTurn || speakingActive ? 2.2 : 1.2,
+          borderColor: avatarBorderColor,
+          borderWidth: isCurrentTurn || isTeammate || speakingActive ? 2.3 : 1.2,
           backgroundColor: player.avatarColor || COLORS.bgElevated,
         },
       ]}
@@ -133,125 +145,161 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
 
   if (isTopCompact) {
     return (
-      <View
-        style={[
-          styles.topTile,
-          dense && styles.topTileDense,
-          isCurrentTurn && styles.turnActive,
-          !player.connected && !player.isBot && styles.disconnected,
-        ]}
-      >
-        {avatarNode}
-
-        <View style={styles.vertNameRow}>
-          {player.team !== undefined && (
-            <View
-              style={[
-                styles.teamDot,
-                { backgroundColor: player.team === 0 ? COLORS.gold : COLORS.info },
-              ]}
-            />
-          )}
-          <Text style={[styles.vertNickname, dense && { fontSize: 10 }]} numberOfLines={1}>
-            {player.nickname}
-          </Text>
-        </View>
-
-        <View style={styles.vertMetaRow}>
-          {cardCount !== undefined && !isMe && (
-            <View style={styles.cardCountPill}>
-              <Ionicons name="albums-outline" size={8.5} color={COLORS.textSecondary} />
-              <Text style={styles.cardCountText}>{cardCount}</Text>
+      <View style={styles.topSlotWrap}>
+        <View
+          style={[
+            styles.topTile,
+            dense && styles.topTileDense,
+            isTeammate && styles.teammateActive,
+            isCurrentTurn && styles.turnActive,
+            ((!player.connected && !player.isBot) || eliminated) && styles.disconnected,
+          ]}
+        >
+          {isTeammate && (
+            <View style={styles.teammateRibbon}>
+              <Text style={styles.teammateRibbonText}>COMPAGNO</Text>
             </View>
           )}
-          {botDiff && (
-            <Text style={[styles.botDiffMini, { color: getBotBadgeColor(botDiff) }]}>
-              {BOT_DIFFICULTY_LABELS[botDiff].shortLabel}
+
+          {avatarNode}
+
+          <View style={styles.vertNameRow}>
+            <Text style={[styles.vertNickname, dense && { fontSize: 10 }]} numberOfLines={1}>
+              {player.nickname}
             </Text>
+          </View>
+
+          <View style={styles.vertMetaRow}>
+            {cardCount !== undefined && !isMe && !eliminated && (
+              <View style={styles.cardCountPill}>
+                <Ionicons name="albums-outline" size={8.5} color={COLORS.textSecondary} />
+                <Text style={styles.cardCountText}>{cardCount}</Text>
+              </View>
+            )}
+            {botDiff && (
+              <Text style={[styles.botDiffMini, { color: getBotBadgeColor(botDiff) }]}>
+                {BOT_DIFFICULTY_LABELS[botDiff].shortLabel}
+              </Text>
+            )}
+          </View>
+
+          {eliminated ? (
+            <Text style={styles.offlineText}>Eliminato</Text>
+          ) : (
+            <>
+              {statusText ? (
+                <Text style={styles.statusMini} numberOfLines={1}>
+                  {statusText}
+                </Text>
+              ) : null}
+
+              {isThinking ? (
+                <Animated.View style={[styles.thinkingPill, pulseStyle]}>
+                  <Text style={styles.thinkingText}>...</Text>
+                </Animated.View>
+              ) : roleBadge ? (
+                <View style={styles.rolePill}>
+                  <Text style={styles.roleText} numberOfLines={1}>
+                    {roleBadge}
+                  </Text>
+                </View>
+              ) : !player.connected && !player.isBot ? (
+                <Text style={styles.offlineText}>Offline</Text>
+              ) : null}
+            </>
           )}
         </View>
 
-        {statusText ? (
-          <Text style={styles.statusMini} numberOfLines={1}>
-            {statusText}
-          </Text>
-        ) : null}
-
-        {isThinking ? (
-          <Animated.View style={[styles.thinkingPill, pulseStyle]}>
-            <Text style={styles.thinkingText}>...</Text>
-          </Animated.View>
-        ) : roleBadge ? (
-          <View style={styles.rolePill}>
-            <Text style={styles.roleText} numberOfLines={1}>
-              {roleBadge}
-            </Text>
+        {/* Visible opponent card on Bisca 1-card blind round */}
+        {blindCard && !eliminated && (
+          <View style={styles.blindCardHolder}>
+            <PlayingCard card={blindCard} size="xs" highlighted />
           </View>
-        ) : !player.connected && !player.isBot ? (
-          <Text style={styles.offlineText}>Offline</Text>
-        ) : null}
+        )}
       </View>
     );
   }
 
   return (
-    <View
-      style={[
-        styles.horizontalPill,
-        isCurrentTurn && styles.turnActive,
-        !player.connected && !player.isBot && styles.disconnected,
-      ]}
-    >
-      {avatarNode}
+    <View style={styles.horizontalSlotWrap}>
+      <View
+        style={[
+          styles.horizontalPill,
+          isTeammate && styles.teammateActive,
+          isCurrentTurn && styles.turnActive,
+          ((!player.connected && !player.isBot) || eliminated) && styles.disconnected,
+        ]}
+      >
+        {avatarNode}
 
-      <View style={styles.infoCol}>
-        <View style={styles.nameRow}>
-          <Text style={styles.nickname} numberOfLines={1}>
-            {player.nickname}
-            {isMe ? ' (Tu)' : ''}
-          </Text>
-          {player.team !== undefined && (
-            <View
-              style={[
-                styles.teamDot,
-                { backgroundColor: player.team === 0 ? COLORS.gold : COLORS.info },
-              ]}
-            />
-          )}
-        </View>
-
-        <View style={styles.metaRow}>
-          {cardCount !== undefined && !isMe && (
-            <View style={styles.cardCountPill}>
-              <Ionicons name="albums-outline" size={9} color={COLORS.textSecondary} />
-              <Text style={styles.cardCountText}>{cardCount}</Text>
-            </View>
-          )}
-          {botDiff && (
-            <Text style={[styles.botDiffMini, { color: getBotBadgeColor(botDiff) }]}>
-              {BOT_DIFFICULTY_LABELS[botDiff].shortLabel}
+        <View style={styles.infoCol}>
+          <View style={styles.nameRow}>
+            <Text style={styles.nickname} numberOfLines={1}>
+              {player.nickname}
+              {isMe ? ' (Tu)' : ''}
             </Text>
-          )}
-          {statusText ? <Text style={styles.statusText}>{statusText}</Text> : null}
-        </View>
-
-        {isThinking ? (
-          <Animated.View style={[styles.thinkingPill, pulseStyle]}>
-            <Text style={styles.thinkingText}>Sta pensando...</Text>
-          </Animated.View>
-        ) : roleBadge ? (
-          <View style={[styles.rolePill, { alignSelf: 'flex-start' }]}>
-            <Text style={styles.roleText}>{roleBadge}</Text>
+            {isTeammate && (
+              <View style={styles.teammateInlinePill}>
+                <Text style={styles.teammateInlineText}>Compagno</Text>
+              </View>
+            )}
           </View>
-        ) : !player.connected && !player.isBot ? (
-          <Text style={styles.offlineText}>Offline</Text>
-        ) : null}
+
+          <View style={styles.metaRow}>
+            {cardCount !== undefined && !isMe && !eliminated && (
+              <View style={styles.cardCountPill}>
+                <Ionicons name="albums-outline" size={9} color={COLORS.textSecondary} />
+                <Text style={styles.cardCountText}>{cardCount}</Text>
+              </View>
+            )}
+            {botDiff && (
+              <Text style={[styles.botDiffMini, { color: getBotBadgeColor(botDiff) }]}>
+                {BOT_DIFFICULTY_LABELS[botDiff].shortLabel}
+              </Text>
+            )}
+            {statusText ? <Text style={styles.statusText}>{statusText}</Text> : null}
+          </View>
+
+          {eliminated ? (
+            <Text style={styles.offlineText}>Eliminato</Text>
+          ) : isThinking ? (
+            <Animated.View style={[styles.thinkingPill, pulseStyle]}>
+              <Text style={styles.thinkingText}>Sta pensando...</Text>
+            </Animated.View>
+          ) : roleBadge ? (
+            <View style={[styles.rolePill, { alignSelf: 'flex-start' }]}>
+              <Text style={styles.roleText}>{roleBadge}</Text>
+            </View>
+          ) : !player.connected && !player.isBot ? (
+            <Text style={styles.offlineText}>Offline</Text>
+          ) : null}
+        </View>
       </View>
+
+      {blindCard && !eliminated && (
+        <View style={styles.blindCardHolder}>
+          <PlayingCard card={blindCard} size="xs" highlighted />
+        </View>
+      )}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
+  topSlotWrap: {
+    flex: 1,
+    maxWidth: 118,
+    minWidth: 62,
+    alignItems: 'center',
+    gap: 4,
+  },
+  horizontalSlotWrap: {
+    alignItems: 'center',
+    gap: 5,
+  },
+  blindCardHolder: {
+    marginTop: 1,
+  },
   horizontalPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -259,37 +307,61 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: RADIUS.full,
-    backgroundColor: 'rgba(6, 22, 15, 0.74)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    maxWidth: 215,
+    backgroundColor: 'rgba(6, 22, 15, 0.76)',
+    borderWidth: 1.2,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    maxWidth: 225,
   },
   topTile: {
-    flex: 1,
-    maxWidth: 118,
-    minWidth: 68,
+    width: '100%',
     alignItems: 'center',
     gap: 2.5,
     paddingHorizontal: 5,
     paddingVertical: 6,
     borderRadius: RADIUS.lg,
-    backgroundColor: 'rgba(6, 22, 15, 0.72)',
-    borderWidth: 1,
+    backgroundColor: 'rgba(6, 22, 15, 0.74)',
+    borderWidth: 1.2,
     borderColor: 'rgba(255, 255, 255, 0.12)',
   },
   topTileDense: {
-    maxWidth: 94,
-    minWidth: 60,
     paddingHorizontal: 3,
     paddingVertical: 5,
     gap: 2,
   },
+  teammateActive: {
+    borderColor: '#38BDF8',
+    backgroundColor: 'rgba(12, 46, 62, 0.86)',
+  },
   turnActive: {
     borderColor: COLORS.gold,
-    backgroundColor: 'rgba(17, 50, 35, 0.92)',
+    backgroundColor: 'rgba(17, 50, 35, 0.94)',
   },
   disconnected: {
-    opacity: 0.55,
+    opacity: 0.48,
+  },
+  teammateRibbon: {
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: RADIUS.full,
+    backgroundColor: '#38BDF8',
+    marginBottom: 1,
+  },
+  teammateRibbonText: {
+    color: '#041C29',
+    fontSize: 7.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  teammateInlinePill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(56, 189, 248, 0.22)',
+  },
+  teammateInlineText: {
+    color: '#7DD3FC',
+    fontSize: 9,
+    fontWeight: '800',
   },
   avatarFrame: {
     justifyContent: 'center',
@@ -324,13 +396,12 @@ const styles = StyleSheet.create({
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
   },
   vertNameRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
     width: '100%',
     paddingHorizontal: 2,
   },
@@ -346,11 +417,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     textAlign: 'center',
     flexShrink: 1,
-  },
-  teamDot: {
-    width: 6.5,
-    height: 6.5,
-    borderRadius: 4,
   },
   metaRow: {
     flexDirection: 'row',
@@ -424,6 +490,6 @@ const styles = StyleSheet.create({
   offlineText: {
     color: COLORS.danger,
     fontSize: 9,
-    fontWeight: '700',
+    fontWeight: '800',
   },
 });

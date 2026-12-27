@@ -275,11 +275,13 @@ export function chooseBotActionSync(
   if (legal.length === 0) return null;
   if (legal.length === 1) return legal[0];
 
-  // For Briscola a 5 auction & calling card, use the calibrated suit-strength evaluator
+  // For Briscola a 5 auction/calling/trump choice & Bisca instant Asso choice, use calibrated evaluator
   if (
     legal[0].type === 'BRISCOLA5_PASS' ||
     legal[0].type === 'BRISCOLA5_BID' ||
-    legal[0].type === 'BRISCOLA5_CALL'
+    legal[0].type === 'BRISCOLA5_CALL' ||
+    legal[0].type === 'BRISCOLA5_CHOOSE_TRUMP' ||
+    legal[0].type === 'BISCA_CHOOSE_ASSO'
   ) {
     return engine.chooseMediumAction(playerId);
   }
@@ -344,8 +346,8 @@ export async function chooseBotActionAsync(
   options: BotComputeOptions = {}
 ): Promise<GameAction | null> {
   const rng = options.rng ?? Math.random;
-  const minDelayMs = options.minDelayMs ?? 650;
-  const maxDelayMs = options.maxDelayMs ?? 1100;
+  const minDelayMs = options.minDelayMs ?? 1450;
+  const maxDelayMs = options.maxDelayMs ?? 2050;
   const targetDelay =
     minDelayMs >= maxDelayMs
       ? minDelayMs
@@ -366,7 +368,9 @@ export async function chooseBotActionAsync(
     } else if (
       legal[0].type === 'BRISCOLA5_PASS' ||
       legal[0].type === 'BRISCOLA5_BID' ||
-      legal[0].type === 'BRISCOLA5_CALL'
+      legal[0].type === 'BRISCOLA5_CALL' ||
+      legal[0].type === 'BRISCOLA5_CHOOSE_TRUMP' ||
+      legal[0].type === 'BISCA_CHOOSE_ASSO'
     ) {
       chosen = engine.chooseMediumAction(playerId);
     } else {

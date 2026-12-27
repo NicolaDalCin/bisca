@@ -17,8 +17,16 @@ import {
   EngineActionResult,
 } from './BaseGameEngine';
 
-// Italian Trevigiane card strength order (consistent with Briscola)
-const BISCA_STRENGTH: Record<number, number> = {
+// Gerarchia fissa dei semi in Bisca Trevigiana: Denari > Spade > Coppe > Bastoni
+const BISCA_SUIT_POWER: Record<string, number> = {
+  denari: 4,
+  spade: 3,
+  coppe: 2,
+  bastoni: 1,
+};
+
+// Ordine di forza interno al seme (Asso > 3 > Re > Cavallo > Fante > 7..2)
+const BISCA_RANK_POWER: Record<number, number> = {
   1: 10, // Asso
   3: 9,
   10: 8, // Re
@@ -35,116 +43,95 @@ export function isAssoDiDenari(card: Card): boolean {
   return card.suit === 'denari' && card.rank === 1;
 }
 
+export function getBiscaCardPower(
+  card: Card,
+  assoChoice: BiscaAssoDenariRule = 'highest'
+): number {
+  if (isAssoDiDenari(card)) {
+    return assoChoice === 'highest' ? 999 : -1;
+  }
+  const suitPwr = BISCA_SUIT_POWER[card.suit] ?? 0;
+  const rankPwr = BISCA_RANK_POWER[card.rank] ?? 0;
+  return suitPwr * 20 + rankPwr;
+}
+
+/**
+ * Determines trick winner in authentic Trevigiana Bisca:
+ * Fixed suit hierarchy Denari > Spade > Coppe > Bastoni (no random trump, no follow-suit needed).
+ * Asso di Denari takes the value ('highest' or 'lowest') chosen on the spot by whoever plays it.
+ */
 export function determineBiscaTrickWinner(
   trick: TrickCard[],
-  trumpSuit: Suit | null,
-  assoDenariRule: BiscaAssoDenariRule
+  assoChoice: BiscaAssoDenariRule = 'highest'
 ): string {
   if (trick.length === 0) return '';
+  let best = trick[0];
+  let bestPower = getBiscaCardPower(best.card, assoChoice);
 
-  if (assoDenariRule === 'highest') {
-    const assoWinner = trick.find((tc) => isAssoDiDenari(tc.card));
-    if (assoWinner) {
-      return assoWinner.playerId;
-    }
-    const leadSuit = trick[0].card.suit;
-    let best = trick[0];
-    for (let i = 1; i < trick.length; i++) {
-      const chal = trick[i];
-      const bestTrump = trumpSuit !== null && best.card.suit === trumpSuit;
-      const chalTrump = trumpSuit !== null && chal.card.suit === trumpSuit;
-      if (chalTrump && !bestTrump) {
-        best = chal;
-      } else if (chalTrump === bestTrump && chal.card.suit === best.card.suit) {
-        if (BISCA_STRENGTH[chal.card.rank] > BISCA_STRENGTH[best.card.rank]) {
-          best = chal;
-        }
-      } else if (
-        !bestTrump &&
-        !chalTrump &&
-        chal.card.suit === leadSuit &&
-        best.card.suit !== leadSuit
-      ) {
-        best = chal;
-      }
-    }
-    return best.playerId;
-  }
-
-  // assoDenariRule === 'lowest': Asso di Denari loses to EVERY other card
-  const contenders = trick.filter((tc) => !isAssoDiDenari(tc.card));
-  if (contenders.length === 0) {
-    return trick[0].playerId;
-  }
-  const leadSuit = trick[0].card.suit;
-  let best = contenders[0];
-  for (let i = 1; i < contenders.length; i++) {
-    const chal = contenders[i];
-    const bestTrump = trumpSuit !== null && best.card.suit === trumpSuit;
-    const chalTrump = trumpSuit !== null && chal.card.suit === trumpSuit;
-    if (chalTrump && !bestTrump) {
+  for (let i = 1; i < trick.length; i++) {
+    const chal = trick[i];
+    const pwr = getBiscaCardPower(chal.card, assoChoice);
+    if (pwr > bestPower) {
       best = chal;
-    } else if (chalTrump === bestTrump) {
-      if (chal.card.suit === best.card.suit) {
-        if (BISCA_STRENGTH[chal.card.rank] > BISCA_STRENGTH[best.card.rank]) {
-          best = chal;
-        }
-      } else if (!bestTrump && chal.card.suit === leadSuit && best.card.suit !== leadSuit) {
-        best = chal;
-      }
+      bestPower = pwr;
     }
   }
   return best.playerId;
 }
 
 export class BiscaEngine extends BaseGameEngine {
-  private roundCardCounts: number[] = [];
+  private roundCycle: number[] = [];
   private roundIndex = 0;
   private dealerIndex = 0;
   private currentTurnIndex = 0;
   private deck: Card[] = [];
   private hands: Map<string, Card[]> = new Map();
-  private trumpCard: Card | null = null;
-  private trumpSuit: Suit | null = null;
   private bids: Map<string, number | null> = new Map();
   private tricksWon: Map<string, number> = new Map();
-  private scores: Map<string, number> = new Map();
+  private lives: Map<string, number> = new Map();
+  private eliminatedIds: Set<string> = new Set();
   private tableCards: TrickCard[] = [];
+  private currentTrickAssoChoice: BiscaAssoDenariRule | null = null;
+  private pendingAssoChoicePlayerId: string | null = null;
   private lastTrick?: { cards: TrickCard[]; winnerId: string };
   private pendingTrickWinnerId: string | null = null;
   private roundHistory: BiscaRoundResult[] = [];
   private seenPlayedCards: Set<string> = new Set();
-  private voidSuits: Map<string, Set<Suit>> = new Map();
-  private readonly assoDenariRule: BiscaAssoDenariRule;
 
   constructor(players: Player[], variants: GameVariants) {
     super('bisca', players, variants);
-    this.assoDenariRule = variants.biscaAssoDenariRule ?? 'highest';
   }
 
-  public getAssoDenariRule(): BiscaAssoDenariRule {
-    return this.assoDenariRule;
+  private getActivePlayers(): Player[] {
+    return this.players.filter((p) => !this.eliminatedIds.has(p.id));
+  }
+
+  private get cardsThisRound(): number {
+    if (this.roundCycle.length === 0) return 1;
+    const raw = this.roundCycle[this.roundIndex % this.roundCycle.length];
+    const activeCount = Math.max(2, this.getActivePlayers().length);
+    return Math.min(raw, Math.floor(40 / activeCount));
   }
 
   public start(): void {
-    const maxPossible = Math.floor(39 / this.players.length);
-    const requestedMax = this.variants.biscaMaxCards ?? 7;
+    const maxPossible = Math.floor(40 / this.players.length);
+    const requestedMax = this.variants.biscaMaxCards ?? 5;
     const peak = Math.max(2, Math.min(requestedMax, maxPossible));
     const pattern = this.variants.biscaPattern ?? 'up-down';
 
-    this.roundCardCounts = [];
-    for (let k = 1; k <= peak; k++) {
-      this.roundCardCounts.push(k);
-    }
-    if (pattern === 'up-down') {
-      for (let k = peak - 1; k >= 1; k--) {
-        this.roundCardCounts.push(k);
-      }
+    // Build repeating cycle (up-down: 1,2..peak..2; up-only: 1,2..peak)
+    this.roundCycle = [];
+    if (pattern === 'up-only') {
+      for (let k = 1; k <= peak; k++) this.roundCycle.push(k);
+    } else {
+      for (let k = 1; k <= peak; k++) this.roundCycle.push(k);
+      for (let k = peak - 1; k >= 2; k--) this.roundCycle.push(k);
     }
 
-    this.scores.clear();
+    this.lives.clear();
+    this.eliminatedIds.clear();
     for (const p of this.players) {
-      this.scores.set(p.id, 0);
+      this.lives.set(p.id, 3);
     }
 
     this.roundIndex = 0;
@@ -157,8 +144,19 @@ export class BiscaEngine extends BaseGameEngine {
     this.startRound();
   }
 
-  private get cardsThisRound(): number {
-    return this.roundCardCounts[this.roundIndex] ?? 1;
+  private findNextActiveIndex(fromIdx: number): number {
+    for (let offset = 1; offset <= this.players.length; offset++) {
+      const idx = (fromIdx + offset) % this.players.length;
+      if (!this.eliminatedIds.has(this.players[idx].id)) return idx;
+    }
+    return fromIdx;
+  }
+
+  private getActiveDealerIndex(): number {
+    if (!this.eliminatedIds.has(this.players[this.dealerIndex]?.id)) {
+      return this.dealerIndex;
+    }
+    return this.findNextActiveIndex(this.dealerIndex);
   }
 
   private startRound(): void {
@@ -168,68 +166,69 @@ export class BiscaEngine extends BaseGameEngine {
     this.bids.clear();
     this.tricksWon.clear();
     this.tableCards = [];
+    this.currentTrickAssoChoice = null;
+    this.pendingAssoChoicePlayerId = null;
     this.lastTrick = undefined;
     this.pendingTrickWinnerId = null;
     this.seenPlayedCards.clear();
-    this.voidSuits.clear();
 
     for (const p of this.players) {
-      this.hands.set(p.id, this.deck.splice(0, k));
-      this.bids.set(p.id, null);
-      this.tricksWon.set(p.id, 0);
-      this.voidSuits.set(p.id, new Set());
+      if (this.eliminatedIds.has(p.id)) {
+        this.hands.set(p.id, []);
+        this.bids.set(p.id, null);
+        this.tricksWon.set(p.id, 0);
+      } else {
+        this.hands.set(p.id, this.deck.splice(0, k));
+        this.bids.set(p.id, null);
+        this.tricksWon.set(p.id, 0);
+      }
     }
 
-    const revealed = this.deck.shift() ?? null;
-    this.trumpCard = revealed;
-    this.trumpSuit = revealed?.suit ?? null;
-    if (revealed) {
-      this.seenPlayedCards.add(revealed.id);
-    }
-
-    this.currentTurnIndex = (this.dealerIndex + 1) % this.players.length;
+    const activeDealerIdx = this.getActiveDealerIndex();
+    this.dealerIndex = activeDealerIdx;
+    this.currentTurnIndex = this.findNextActiveIndex(activeDealerIdx);
     this.phase = 'bidding';
-    const trumpDesc = revealed ? `Briscola: ${getCardFullNameIT(revealed)}. ` : 'Senza briscola. ';
-    const assoDesc =
-      this.assoDenariRule === 'highest' ? 'Asso di Denari: più alta.' : 'Asso di Denari: più bassa.';
-    this.lastActionText = `Mano ${this.roundIndex + 1}/${this.roundCardCounts.length} (${k} ${k === 1 ? 'carta' : 'carte'}). ${trumpDesc}${assoDesc}`;
+
+    const blindNote =
+      k === 1
+        ? ' Mano al buio: vedi solo le carte degli altri!'
+        : ' Semi: Denari > Spade > Coppe > Bastoni.';
+    this.lastActionText = `Mano ${this.roundNumber} (${k} ${k === 1 ? 'carta' : 'carte'}).${blindNote}`;
     this.emitEffect('card_play', undefined, this.lastActionText);
   }
 
   public getForbiddenBid(playerId: string): number | null {
     if (this.phase !== 'bidding') return null;
-    const dealer = this.players[this.dealerIndex];
-    if (dealer.id !== playerId) return null;
+    const active = this.getActivePlayers();
+    const dealer = this.players[this.getActiveDealerIndex()];
+    if (!dealer || dealer.id !== playerId) return null;
 
     let placedCount = 0;
     let sum = 0;
-    for (const p of this.players) {
+    for (const p of active) {
       const b = this.bids.get(p.id);
       if (b !== null && b !== undefined) {
         placedCount += 1;
         sum += b;
       }
     }
-    if (placedCount !== this.players.length - 1) return null;
+    if (placedCount !== active.length - 1) return null;
 
     const forbidden = this.cardsThisRound - sum;
     return forbidden >= 0 && forbidden <= this.cardsThisRound ? forbidden : null;
   }
 
-  private getLegalCardIds(playerId: string): string[] {
-    const hand = this.hands.get(playerId) ?? [];
-    if (this.tableCards.length === 0) {
-      return hand.map((c) => c.id);
-    }
-    const leadSuit = this.tableCards[0].card.suit;
-    const matching = hand.filter((c) => c.suit === leadSuit);
-    if (matching.length > 0) {
-      return matching.map((c) => c.id);
-    }
-    return hand.map((c) => c.id);
-  }
-
   public getLegalActions(playerId: string): GameAction[] {
+    if (this.eliminatedIds.has(playerId)) return [];
+
+    if (this.phase === 'choosing_asso') {
+      if (this.pendingAssoChoicePlayerId !== playerId) return [];
+      return [
+        { type: 'BISCA_CHOOSE_ASSO', value: 'highest' },
+        { type: 'BISCA_CHOOSE_ASSO', value: 'lowest' },
+      ];
+    }
+
     const current = this.players[this.currentTurnIndex];
     if (!current || current.id !== playerId) return [];
 
@@ -244,29 +243,38 @@ export class BiscaEngine extends BaseGameEngine {
     }
 
     if (this.phase === 'playing') {
-      return this.getLegalCardIds(playerId).map((cardId) => ({
-        type: 'PLAY_CARD',
-        cardId,
-      }));
+      const hand = this.hands.get(playerId) ?? [];
+      const actions: GameAction[] = [];
+      for (const c of hand) {
+        if (isAssoDiDenari(c)) {
+          actions.push({ type: 'PLAY_CARD', cardId: c.id, assoValue: 'highest' });
+          actions.push({ type: 'PLAY_CARD', cardId: c.id, assoValue: 'lowest' });
+        } else {
+          actions.push({ type: 'PLAY_CARD', cardId: c.id });
+        }
+      }
+      return actions;
     }
 
     return [];
   }
 
   public getObservation(playerId: string): BotObservation {
-    const myHand = [...(this.hands.get(playerId) ?? [])];
+    const isBlind = this.cardsThisRound === 1;
+    const myHand = isBlind ? [] : [...(this.hands.get(playerId) ?? [])];
     const handCounts: Record<string, number> = {};
-    const voidSuits: Record<string, Suit[]> = {};
+    const knownOpponentCards: Record<string, Card[]> = {};
 
     for (const p of this.players) {
-      handCounts[p.id] = this.hands.get(p.id)?.length ?? 0;
-      if (p.id !== playerId) {
-        voidSuits[p.id] = Array.from(this.voidSuits.get(p.id) ?? []);
+      const h = this.hands.get(p.id) ?? [];
+      handCounts[p.id] = h.length;
+      // On 1-card blind round, opponents' cards ARE visible while our own card is hidden!
+      if (isBlind && p.id !== playerId && h.length > 0) {
+        knownOpponentCards[p.id] = h.map((c) => ({ ...c }));
       }
     }
 
     const seen = new Set<string>(this.seenPlayedCards);
-    if (this.trumpCard) seen.add(this.trumpCard.id);
     for (const tc of this.tableCards) seen.add(tc.card.id);
 
     return {
@@ -275,8 +283,8 @@ export class BiscaEngine extends BaseGameEngine {
       observerId: playerId,
       myHand,
       seenCardIds: Array.from(seen),
-      knownOpponentCards: {},
-      voidSuits,
+      knownOpponentCards,
+      voidSuits: {},
       handCounts,
       deckCount: this.deck.length,
       bottomTrumpCard: null,
@@ -287,12 +295,9 @@ export class BiscaEngine extends BaseGameEngine {
     _observerId: string,
     det: Determinization
   ): BaseGameEngine {
-    const clone = new BiscaEngine(this.players, {
-      ...this.variants,
-      biscaAssoDenariRule: this.assoDenariRule,
-    });
+    const clone = new BiscaEngine(this.players, this.variants);
     this.copyCommonFieldsInto(clone);
-    clone.roundCardCounts = [...this.roundCardCounts];
+    clone.roundCycle = [...this.roundCycle];
     clone.roundIndex = this.roundIndex;
     clone.dealerIndex = this.dealerIndex;
     clone.currentTurnIndex = this.currentTurnIndex;
@@ -301,106 +306,135 @@ export class BiscaEngine extends BaseGameEngine {
     for (const p of this.players) {
       clone.hands.set(p.id, (det.hands[p.id] ?? []).map((c) => ({ ...c })));
     }
-    clone.trumpCard = this.trumpCard ? { ...this.trumpCard } : null;
-    clone.trumpSuit = this.trumpSuit;
     clone.bids = new Map(this.bids);
     clone.tricksWon = new Map(this.tricksWon);
-    clone.scores = new Map(this.scores);
-    clone.tableCards = this.tableCards.map((tc) => ({ playerId: tc.playerId, card: { ...tc.card } }));
+    clone.lives = new Map(this.lives);
+    clone.eliminatedIds = new Set(this.eliminatedIds);
+    clone.tableCards = this.tableCards.map((tc) => ({
+      playerId: tc.playerId,
+      card: { ...tc.card },
+    }));
+    clone.currentTrickAssoChoice = this.currentTrickAssoChoice;
+    clone.pendingAssoChoicePlayerId = this.pendingAssoChoicePlayerId;
     clone.lastTrick = this.lastTrick
       ? {
           winnerId: this.lastTrick.winnerId,
-          cards: this.lastTrick.cards.map((tc) => ({ playerId: tc.playerId, card: { ...tc.card } })),
+          cards: this.lastTrick.cards.map((tc) => ({
+            playerId: tc.playerId,
+            card: { ...tc.card },
+          })),
         }
       : undefined;
     clone.pendingTrickWinnerId = this.pendingTrickWinnerId;
-    clone.roundHistory = this.roundHistory.map((h) => ({
-      round: h.round,
-      cards: h.cards,
-      results: { ...h.results },
-    }));
+    clone.roundHistory = this.roundHistory.map((r) => ({ ...r, results: { ...r.results } }));
     clone.seenPlayedCards = new Set(this.seenPlayedCards);
-    clone.voidSuits = new Map();
-    for (const [k, s] of this.voidSuits.entries()) {
-      clone.voidSuits.set(k, new Set(s));
-    }
     return clone;
   }
 
   public evaluateState(playerId: string): number {
-    if (this.phase === 'round_over' || this.phase === 'game_over') {
-      const last = this.roundHistory[this.roundHistory.length - 1];
-      if (last && last.results[playerId]) {
-        const myDelta = last.results[playerId].delta;
-        const others = this.players.filter((p) => p.id !== playerId);
-        const avgOpp =
-          others.length > 0
-            ? others.reduce((s, p) => s + (last.results[p.id]?.delta ?? 0), 0) / others.length
-            : 0;
-        return myDelta - avgOpp;
-      }
+    const bid = this.bids.get(playerId);
+    const won = this.tricksWon.get(playerId) ?? 0;
+    const remaining = (this.hands.get(playerId) ?? []).length;
+
+    if (bid === null || bid === undefined) {
+      return (this.lives.get(playerId) ?? 0) * 10;
     }
 
-    const bid = this.bids.get(playerId) ?? 0;
-    const tricks = this.tricksWon.get(playerId) ?? 0;
-    const diff = tricks - bid;
-    if (diff > 0) {
-      return -22 * diff - 6;
+    const diff = Math.abs(bid - won);
+    if (this.phase === 'round_over' || this.phase === 'game_over') {
+      return diff === 0 ? 40 : -20 * diff;
     }
-    if (diff === 0) {
-      return 16 + bid * 2;
+
+    if (won > bid) return -22 * (won - bid);
+    const needed = bid - won;
+    if (needed > remaining) return -20 * (needed - remaining);
+
+    let score = needed === 0 ? 14 : 6 - needed * 1.5;
+    // Slight bonus if holding strong Denari/Spade when still needing tricks, or weak Bastoni when needing 0
+    for (const c of this.hands.get(playerId) ?? []) {
+      const pwr = isAssoDiDenari(c) ? 100 : getBiscaCardPower(c, 'highest');
+      if (needed > 0 && pwr >= 70) score += 2.2;
+      if (needed === 0 && pwr <= 35) score += 1.8;
     }
-    const remainingCards = this.hands.get(playerId)?.length ?? 0;
-    const needed = bid - tricks;
-    if (needed > remainingCards) {
-      return -20 * (needed - remainingCards) - 10;
+    return score;
+  }
+
+  private finalizeTrickOrAdvance(): EngineActionResult {
+    const activeCount = this.getActivePlayers().length;
+    if (this.tableCards.length === activeCount) {
+      const winnerId = determineBiscaTrickWinner(
+        this.tableCards,
+        this.currentTrickAssoChoice ?? 'highest'
+      );
+      this.pendingTrickWinnerId = winnerId;
+      this.phase = 'trick_resolve';
+      this.lastActionText = `${this.getPlayerName(winnerId)} fa la presa!`;
+      return { ok: true, scheduleResolveMs: 2200 };
     }
-    return -10 * needed;
+
+    this.currentTurnIndex = this.findNextActiveIndex(this.currentTurnIndex);
+    return { ok: true };
   }
 
   public handleAction(playerId: string, action: GameAction): EngineActionResult {
     if (action.type === 'NEXT_ROUND') {
       if (this.phase !== 'round_over') {
-        return { ok: false, error: 'La mano non è ancora conclusa.' };
+        return { ok: false, error: 'La mano non è ancora terminata.' };
       }
       this.roundIndex += 1;
-      this.roundNumber = this.roundIndex + 1;
-      this.dealerIndex = (this.dealerIndex + 1) % this.players.length;
+      this.roundNumber += 1;
+      this.dealerIndex = this.findNextActiveIndex(this.dealerIndex);
       this.startRound();
       return { ok: true };
     }
 
+    if (action.type === 'BISCA_CHOOSE_ASSO') {
+      if (this.phase !== 'choosing_asso' || this.pendingAssoChoicePlayerId !== playerId) {
+        return { ok: false, error: 'Non devi scegliere il valore dell’Asso di Denari ora.' };
+      }
+      this.currentTrickAssoChoice = action.value;
+      this.pendingAssoChoicePlayerId = null;
+      this.phase = 'playing';
+      const label = action.value === 'highest' ? 'PRENDE TUTTO' : 'VALE ZERO';
+      this.lastActionText = `${this.getPlayerName(playerId)} dichiara Asso di Denari = ${label}!`;
+      this.emitEffect('bid', playerId);
+      return this.finalizeTrickOrAdvance();
+    }
+
     if (action.type === 'BISCA_BID') {
       if (this.phase !== 'bidding') {
-        return { ok: false, error: 'La fase di dichiarazione è chiusa.' };
+        return { ok: false, error: 'Non è la fase dichiarazioni.' };
       }
       const current = this.players[this.currentTurnIndex];
-      if (current.id !== playerId) {
-        return { ok: false, error: 'Non è il tuo turno di dichiarare.' };
+      if (!current || current.id !== playerId) {
+        return { ok: false, error: 'Non è il tuo turno per dichiarare.' };
       }
-      const bid = Math.floor(action.bid);
-      if (bid < 0 || bid > this.cardsThisRound) {
+      const bid = action.bid;
+      if (!Number.isInteger(bid) || bid < 0 || bid > this.cardsThisRound) {
         return { ok: false, error: `Dichiarazione non valida (0 - ${this.cardsThisRound}).` };
       }
       const forbidden = this.getForbiddenBid(playerId);
       if (forbidden !== null && bid === forbidden) {
         return {
           ok: false,
-          error: `Come mazziere non puoi chiamare ${forbidden} (la somma non può fare ${this.cardsThisRound}).`,
+          error: `Non puoi chiamare ${forbidden}: la somma totale deve essere diversa da ${this.cardsThisRound}!`,
         };
       }
 
       this.bids.set(playerId, bid);
       this.emitEffect('bid', playerId);
 
-      const allBid = this.players.every((p) => this.bids.get(p.id) !== null);
+      const allBid = this.getActivePlayers().every((p) => {
+        const b = this.bids.get(p.id);
+        return b !== null && b !== undefined;
+      });
       if (allBid) {
         this.phase = 'playing';
-        this.currentTurnIndex = (this.dealerIndex + 1) % this.players.length;
+        this.currentTurnIndex = this.findNextActiveIndex(this.dealerIndex);
         this.lastActionText = `${current.nickname} chiama ${bid}. Si gioca! Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
       } else {
-        this.currentTurnIndex = (this.currentTurnIndex + 1) % this.players.length;
-        this.lastActionText = `${current.nickname} chiama ${bid}. Tocca a ${this.players[this.currentTurnIndex].nickname} dichiarare.`;
+        this.currentTurnIndex = this.findNextActiveIndex(this.currentTurnIndex);
+        this.lastActionText = `${current.nickname} chiama ${bid}. Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
       }
       return { ok: true };
     }
@@ -410,53 +444,40 @@ export class BiscaEngine extends BaseGameEngine {
     }
 
     if (this.phase !== 'playing') {
-      return { ok: false, error: 'Attendi che finiscano le dichiarazioni o la presa.' };
+      return { ok: false, error: 'Attendi la fine della fase corrente.' };
     }
 
     const current = this.players[this.currentTurnIndex];
-    if (current.id !== playerId) {
+    if (!current || current.id !== playerId) {
       return { ok: false, error: 'Non è il tuo turno.' };
-    }
-
-    const legalIds = this.getLegalCardIds(playerId);
-    if (!legalIds.includes(action.cardId)) {
-      return { ok: false, error: 'Devi rispondere al seme di mano!' };
     }
 
     const hand = this.hands.get(playerId) ?? [];
     const card = this.removeCardFromHand(hand, action.cardId);
     if (!card) {
-      return { ok: false, error: 'Carta non presente in mano.' };
+      return { ok: false, error: 'Carta non trovata in mano.' };
     }
 
-    // Deduce void suit if failing to follow lead suit
-    if (this.tableCards.length > 0) {
-      const leadSuit = this.tableCards[0].card.suit;
-      if (card.suit !== leadSuit) {
-        if (!this.voidSuits.has(playerId)) this.voidSuits.set(playerId, new Set());
-        this.voidSuits.get(playerId)!.add(leadSuit);
-      }
-    }
-
-    this.seenPlayedCards.add(card.id);
     this.tableCards.push({ playerId, card });
-    this.lastActionText = `${current.nickname} gioca ${getCardFullNameIT(card)}.`;
+    this.seenPlayedCards.add(card.id);
     this.emitEffect('card_play', playerId);
 
-    if (this.tableCards.length === this.players.length) {
-      const winnerId = determineBiscaTrickWinner(
-        this.tableCards,
-        this.trumpSuit,
-        this.assoDenariRule
-      );
-      this.pendingTrickWinnerId = winnerId;
-      this.phase = 'trick_resolve';
-      this.lastActionText = `${this.getPlayerName(winnerId)} fa la presa!`;
-      return { ok: true, scheduleResolveMs: 1300 };
+    if (isAssoDiDenari(card)) {
+      if (action.assoValue === 'highest' || action.assoValue === 'lowest') {
+        this.currentTrickAssoChoice = action.assoValue;
+        const label = action.assoValue === 'highest' ? 'PRENDE TUTTO' : 'VALE ZERO';
+        this.lastActionText = `${current.nickname} gioca Asso di Denari (${label})!`;
+        return this.finalizeTrickOrAdvance();
+      }
+      // E.g. 1-card blind round: card was hidden until played -> now let player choose MAX or ZERO!
+      this.phase = 'choosing_asso';
+      this.pendingAssoChoicePlayerId = playerId;
+      this.lastActionText = `${current.nickname} gira l’Asso di Denari! Sceglie se vale Tutto o Zero...`;
+      return { ok: true };
     }
 
-    this.currentTurnIndex = (this.currentTurnIndex + 1) % this.players.length;
-    return { ok: true };
+    this.lastActionText = `${current.nickname} gioca ${getCardFullNameIT(card)}.`;
+    return this.finalizeTrickOrAdvance();
   }
 
   public resolvePendingTransition(): boolean {
@@ -466,17 +487,19 @@ export class BiscaEngine extends BaseGameEngine {
 
     const winnerId = this.pendingTrickWinnerId;
     const winnerIndex = this.players.findIndex((p) => p.id === winnerId);
-
     this.tricksWon.set(winnerId, (this.tricksWon.get(winnerId) ?? 0) + 1);
     this.lastTrick = {
       cards: [...this.tableCards],
       winnerId,
     };
     this.tableCards = [];
+    this.currentTrickAssoChoice = null;
     this.pendingTrickWinnerId = null;
     this.emitEffect('trick_win', winnerId);
 
-    const anyCardsLeft = this.players.some((p) => (this.hands.get(p.id)?.length ?? 0) > 0);
+    const anyCardsLeft = this.getActivePlayers().some(
+      (p) => (this.hands.get(p.id)?.length ?? 0) > 0
+    );
     if (!anyCardsLeft) {
       this.finishRound();
       return true;
@@ -490,143 +513,216 @@ export class BiscaEngine extends BaseGameEngine {
 
   private finishRound(): void {
     const results: BiscaRoundResult['results'] = {};
+    const activeBefore = this.getActivePlayers();
 
     for (const p of this.players) {
+      if (this.eliminatedIds.has(p.id)) {
+        results[p.id] = {
+          bid: 0,
+          tricks: 0,
+          livesLost: 0,
+          livesAfter: 0,
+          eliminated: true,
+        };
+        continue;
+      }
+
       const bid = this.bids.get(p.id) ?? 0;
       const tricks = this.tricksWon.get(p.id) ?? 0;
-      const delta = bid === tricks ? 10 + 2 * bid : -2 * Math.abs(bid - tricks);
-      const totalAfter = (this.scores.get(p.id) ?? 0) + delta;
-      this.scores.set(p.id, totalAfter);
-      results[p.id] = { bid, tricks, delta, totalAfter };
+      const livesLost = Math.abs(bid - tricks);
+      const livesAfter = Math.max(0, (this.lives.get(p.id) ?? 3) - livesLost);
+      this.lives.set(p.id, livesAfter);
+      const eliminated = livesAfter <= 0;
+      if (eliminated) {
+        this.eliminatedIds.add(p.id);
+      }
+
+      results[p.id] = {
+        bid,
+        tricks,
+        livesLost,
+        livesAfter,
+        eliminated,
+      };
     }
 
     this.roundHistory.push({
-      round: this.roundIndex + 1,
+      round: this.roundNumber,
       cards: this.cardsThisRound,
       results,
     });
 
-    if (this.roundIndex >= this.roundCardCounts.length - 1) {
+    const survivors = this.getActivePlayers();
+    if (survivors.length <= 1) {
       this.phase = 'game_over';
-      let maxScore = -Infinity;
-      for (const p of this.players) {
-        const s = this.scores.get(p.id) ?? 0;
-        if (s > maxScore) maxScore = s;
+      if (survivors.length === 1) {
+        this.winnerIds = [survivors[0].id];
+        this.winnerLabel = survivors[0].nickname;
+        this.lastActionText = `Bisca conclusa! Vince ${this.winnerLabel} con ${this.lives.get(survivors[0].id)} ${this.lives.get(survivors[0].id) === 1 ? 'vita' : 'vite'}!`;
+      } else {
+        // Everyone reached 0 on the exact same final round -> least lives lost on final round wins
+        const minLost = Math.min(...activeBefore.map((p) => results[p.id].livesLost));
+        const best = activeBefore.filter((p) => results[p.id].livesLost === minLost);
+        this.winnerIds = best.map((p) => p.id);
+        this.winnerLabel = best.map((p) => p.nickname).join(' & ');
+        this.lastActionText = `Bisca conclusa all’ultimo respiro! Vince ${this.winnerLabel}!`;
       }
-      this.winnerIds = this.players
-        .filter((p) => (this.scores.get(p.id) ?? 0) === maxScore)
-        .map((p) => p.id);
-      this.winnerLabel = this.winnerIds.map((id) => this.getPlayerName(id)).join(' & ');
-      this.lastActionText = `Bisca conclusa! Vince ${this.winnerLabel} con ${maxScore} punti!`;
       this.emitEffect('game_over', this.winnerIds[0], this.lastActionText);
     } else {
       this.phase = 'round_over';
-      this.lastActionText = `Fine mano ${this.roundIndex + 1}/${this.roundCardCounts.length}! Pronto per la prossima mano.`;
+      this.lastActionText = `Fine mano ${this.roundNumber}! Restano in gioco ${survivors.length} giocatori.`;
       this.emitEffect('round_over', undefined, this.lastActionText);
     }
   }
 
-  private getEffectiveCardPower(card: Card): number {
-    if (isAssoDiDenari(card)) {
-      return this.assoDenariRule === 'highest' ? 100 : -10;
-    }
-    const isTrump = this.trumpSuit !== null && card.suit === this.trumpSuit;
-    return (isTrump ? 25 : 0) + (BISCA_STRENGTH[card.rank] ?? 0);
-  }
-
   public chooseMediumAction(playerId: string): GameAction | null {
+    if (this.eliminatedIds.has(playerId)) return null;
+
+    if (this.phase === 'choosing_asso' && this.pendingAssoChoicePlayerId === playerId) {
+      const bid = this.bids.get(playerId) ?? 0;
+      const won = this.tricksWon.get(playerId) ?? 0;
+      return { type: 'BISCA_CHOOSE_ASSO', value: won < bid ? 'highest' : 'lowest' };
+    }
+
     const current = this.players[this.currentTurnIndex];
     if (!current || current.id !== playerId) return null;
 
     if (this.phase === 'bidding') {
+      const forbidden = this.getForbiddenBid(playerId);
+      const k = this.cardsThisRound;
+
+      // 1-card blind round: estimate win probability from VISIBLE opponents' cards!
+      if (k === 1) {
+        const oppPowers: number[] = [];
+        for (const p of this.getActivePlayers()) {
+          if (p.id === playerId) continue;
+          const oppCard = this.hands.get(p.id)?.[0];
+          if (oppCard) {
+            // Asso di Denari in opponent's hand is neutral/high danger; normal power 21..90
+            oppPowers.push(isAssoDiDenari(oppCard) ? 75 : getBiscaCardPower(oppCard, 'highest'));
+          }
+        }
+        const maxOpp = oppPowers.length > 0 ? Math.max(...oppPowers) : 50;
+        // Median card power in 40-card deck is ~55.5 (Spade 7 / Coppe Asso)
+        let desired = maxOpp <= 58 ? 1 : 0;
+        if (forbidden !== null && desired === forbidden) {
+          desired = desired === 1 ? 0 : 1;
+        }
+        return { type: 'BISCA_BID', bid: desired };
+      }
+
       const hand = this.hands.get(playerId) ?? [];
-      let estimate = 0;
+      const activeCount = this.getActivePlayers().length;
+      let expected = 0;
       for (const c of hand) {
         if (isAssoDiDenari(c)) {
-          estimate += this.assoDenariRule === 'highest' ? 1.0 : 0.0;
-        } else if (c.suit === this.trumpSuit && BISCA_STRENGTH[c.rank] >= 6) {
-          estimate += 0.95;
-        } else if (c.suit === this.trumpSuit) {
-          estimate += 0.45;
-        } else if (c.rank === 1 || c.rank === 3) {
-          estimate += 0.55;
-        } else if (c.rank === 10) {
-          estimate += 0.25;
+          // Flexible card: counts as ~0.85 controlled trick
+          expected += 0.85;
+        } else {
+          const pwr = getBiscaCardPower(c, 'highest');
+          // Top Denari & top Spade are strong winners
+          if (c.suit === 'denari') {
+            expected += pwr >= 86 ? 0.92 : pwr >= 83 ? 0.72 : 0.45;
+          } else if (c.suit === 'spade') {
+            expected += pwr >= 68 ? 0.52 : 0.22;
+          } else if (c.suit === 'coppe') {
+            expected += pwr >= 49 ? 0.2 : 0.05;
+          }
         }
       }
-      let bid = Math.min(this.cardsThisRound, Math.round(estimate));
-      const forbidden = this.getForbiddenBid(playerId);
+      // Adjust slightly for number of active opponents
+      expected *= 3 / Math.max(2, activeCount);
+
+      let bid = Math.max(0, Math.min(k, Math.round(expected)));
       if (forbidden !== null && bid === forbidden) {
-        bid = bid > 0 ? bid - 1 : Math.min(this.cardsThisRound, bid + 1);
+        bid = bid > 0 ? bid - 1 : Math.min(k, bid + 1);
       }
       return { type: 'BISCA_BID', bid };
     }
 
     if (this.phase === 'playing') {
       const hand = this.hands.get(playerId) ?? [];
-      const legalIds = new Set(this.getLegalCardIds(playerId));
-      const legalCards = hand.filter((c) => legalIds.has(c.id));
-      if (legalCards.length === 0) return null;
+      if (hand.length === 0) return null;
 
-      const wantMore = (this.tricksWon.get(playerId) ?? 0) < (this.bids.get(playerId) ?? 0);
+      const bid = this.bids.get(playerId) ?? 0;
+      const won = this.tricksWon.get(playerId) ?? 0;
+      const needMore = won < bid;
 
-      if (this.tableCards.length > 0) {
-        const winningCards = legalCards.filter((card) => {
-          const sim = [...this.tableCards, { playerId, card }];
-          return (
-            determineBiscaTrickWinner(sim, this.trumpSuit, this.assoDenariRule) === playerId
-          );
-        });
-        const losingCards = legalCards.filter((card) => !winningCards.includes(card));
+      const currentBestPower =
+        this.tableCards.length > 0
+          ? Math.max(
+              ...this.tableCards.map((tc) =>
+                getBiscaCardPower(tc.card, this.currentTrickAssoChoice ?? 'highest')
+              )
+            )
+          : -1;
 
-        if (wantMore && winningCards.length > 0) {
-          // Win as cheaply as possible
-          winningCards.sort(
-            (a, b) => this.getEffectiveCardPower(a) - this.getEffectiveCardPower(b)
-          );
-          return { type: 'PLAY_CARD', cardId: winningCards[0].id };
+      if (needMore) {
+        // Prefer winning with cheapest winning card (saving Asso di Denari unless needed or last trick)
+        const normalWinners = hand
+          .filter((c) => !isAssoDiDenari(c) && getBiscaCardPower(c) > currentBestPower)
+          .sort((a, b) => getBiscaCardPower(a) - getBiscaCardPower(b));
+        if (normalWinners.length > 0) {
+          return { type: 'PLAY_CARD', cardId: normalWinners[0].id };
         }
-        if (!wantMore && losingCards.length > 0) {
-          // Dump highest dangerous card that still loses safely (or Asso di Denari if lowest!)
-          losingCards.sort((a, b) => {
-            if (this.assoDenariRule === 'lowest') {
-              if (isAssoDiDenari(a) && !isAssoDiDenari(b)) return -1;
-              if (isAssoDiDenari(b) && !isAssoDiDenari(a)) return 1;
-            }
-            return this.getEffectiveCardPower(b) - this.getEffectiveCardPower(a);
-          });
-          return { type: 'PLAY_CARD', cardId: losingCards[0].id };
+        const asso = hand.find(isAssoDiDenari);
+        if (asso) {
+          return { type: 'PLAY_CARD', cardId: asso.id, assoValue: 'highest' };
         }
+        // Can't win: dump weakest card
+        const sortedWeak = [...hand].sort((a, b) => getBiscaCardPower(a) - getBiscaCardPower(b));
+        return { type: 'PLAY_CARD', cardId: sortedWeak[0].id };
+      } else {
+        // Already hit bid -> MUST avoid winning!
+        const normalLosers = hand
+          .filter((c) => !isAssoDiDenari(c) && getBiscaCardPower(c) < currentBestPower)
+          .sort((a, b) => getBiscaCardPower(b) - getBiscaCardPower(a));
+        if (normalLosers.length > 0) {
+          return { type: 'PLAY_CARD', cardId: normalLosers[0].id };
+        }
+        const asso = hand.find(isAssoDiDenari);
+        if (asso) {
+          return { type: 'PLAY_CARD', cardId: asso.id, assoValue: 'lowest' };
+        }
+        const sortedWeak = [...hand].sort((a, b) => getBiscaCardPower(a) - getBiscaCardPower(b));
+        return { type: 'PLAY_CARD', cardId: sortedWeak[0].id };
       }
-
-      legalCards.sort((a, b) => {
-        const pa = this.getEffectiveCardPower(a);
-        const pb = this.getEffectiveCardPower(b);
-        return wantMore ? pb - pa : pa - pb;
-      });
-      return { type: 'PLAY_CARD', cardId: legalCards[0].id };
     }
 
     return null;
   }
 
   public getClientView(playerId: string): GameClientView {
-    const myHand = this.hands.get(playerId) ?? [];
+    const rawHand = this.hands.get(playerId) ?? [];
     const currentPlayerId =
-      this.phase === 'playing' || this.phase === 'bidding'
+      this.phase === 'bidding' || this.phase === 'playing'
         ? this.players[this.currentTurnIndex]?.id ?? null
-        : null;
+        : this.phase === 'choosing_asso'
+          ? this.pendingAssoChoicePlayerId
+          : null;
 
     const handCounts: Record<string, number> = {};
     const scores: Record<string, number> = {};
     const bidsObj: Record<string, number | null> = {};
     const tricksObj: Record<string, number> = {};
+    const livesObj: Record<string, number> = {};
+
+    const isBlindRound = this.cardsThisRound === 1;
+    const blindVisibleOpponentCards: Record<string, Card> = {};
 
     for (const p of this.players) {
-      handCounts[p.id] = this.hands.get(p.id)?.length ?? 0;
-      scores[p.id] = this.scores.get(p.id) ?? 0;
+      const h = this.hands.get(p.id) ?? [];
+      handCounts[p.id] = h.length;
+      const lv = this.lives.get(p.id) ?? 0;
+      livesObj[p.id] = lv;
+      scores[p.id] = lv;
       bidsObj[p.id] = this.bids.get(p.id) ?? null;
       tricksObj[p.id] = this.tricksWon.get(p.id) ?? 0;
+
+      // On 1-card blind round, reveal every OTHER active player's card to playerId!
+      if (isBlindRound && p.id !== playerId && h.length > 0) {
+        blindVisibleOpponentCards[p.id] = { ...h[0] };
+      }
     }
 
     return {
@@ -634,17 +730,17 @@ export class BiscaEngine extends BaseGameEngine {
       phase: this.phase,
       currentTurnPlayerId: currentPlayerId,
       deckCount: this.deck.length,
-      trumpCard: this.trumpCard,
-      trumpSuit: this.trumpSuit,
-      myHand: [...myHand],
+      trumpCard: null,
+      trumpSuit: null,
+      myHand: [...rawHand],
       playableCardIds:
         this.phase === 'playing' && currentPlayerId === playerId
-          ? this.getLegalCardIds(playerId)
+          ? rawHand.map((c) => c.id)
           : [],
       handCounts,
       scores,
       isTeamGame: false,
-      roundNumber: this.roundIndex + 1,
+      roundNumber: this.roundNumber,
       lastActionText: this.lastActionText,
       lastEventEffect: this.lastEventEffect,
       winnerIds: this.winnerIds,
@@ -655,13 +751,20 @@ export class BiscaEngine extends BaseGameEngine {
         bisca: {
           cardsThisRound: this.cardsThisRound,
           roundIndex: this.roundIndex,
-          totalRounds: this.roundCardCounts.length,
-          dealerId: this.players[this.dealerIndex].id,
+          dealerId: this.players[this.getActiveDealerIndex()]?.id ?? this.players[0].id,
           bids: bidsObj,
           tricksWon: tricksObj,
-          forbiddenBid: this.getForbiddenBid(playerId),
+          lives: livesObj,
+          eliminatedPlayerIds: Array.from(this.eliminatedIds),
+          forbiddenBid:
+            this.phase === 'bidding' && currentPlayerId === playerId
+              ? this.getForbiddenBid(playerId)
+              : null,
+          isBlindRound,
+          blindVisibleOpponentCards,
+          currentTrickAssoChoice: this.currentTrickAssoChoice,
+          pendingAssoChoicePlayerId: this.pendingAssoChoicePlayerId,
           roundHistory: [...this.roundHistory],
-          assoDenariRule: this.assoDenariRule,
         },
       },
     };

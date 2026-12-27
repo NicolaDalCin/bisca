@@ -133,6 +133,11 @@ export class ScopaEngine extends BaseGameEngine {
   }
 
   public findCaptureOptions(playedCard: Card, table: Card[]): Card[][] {
+    // Regola "Asso Piglia Tutto": giocando un Asso con carte sul tavolo si prende TUTTO!
+    if (playedCard.rank === 1) {
+      return table.length > 0 ? [[...table]] : [];
+    }
+
     const exactSingles = table.filter((c) => c.rank === playedCard.rank);
     if (exactSingles.length > 0) {
       return exactSingles.map((c) => [c]);
@@ -369,7 +374,12 @@ export class ScopaEngine extends BaseGameEngine {
       this.deck.length === 0 &&
       this.players.every((p) => (this.hands.get(p.id)?.length ?? 0) === 0);
 
-    const isScopa = this.tableCards.length === 0 && !isVeryLastCardOfRound;
+    // Asso piglia tutto: sweeping mixed cards with an Ace does not give a free Scopa (only matching a single Ace does)
+    const sweptByAce =
+      playedCard.rank === 1 &&
+      !(capturedCards.length === 1 && capturedCards[0].rank === 1);
+
+    const isScopa = this.tableCards.length === 0 && !isVeryLastCardOfRound && !sweptByAce;
     if (isScopa) {
       this.scopeCounts.set(scoreKey, (this.scopeCounts.get(scoreKey) ?? 0) + 1);
     }
@@ -385,6 +395,9 @@ export class ScopaEngine extends BaseGameEngine {
     if (isScopa) {
       this.lastActionText = `SCOPA! ${this.getPlayerName(playerId)} prende ${capturedNames} con ${getCardFullNameIT(playedCard)}!`;
       this.emitEffect('scopa', playerId, `SCOPA di ${this.getPlayerName(playerId)}!`);
+    } else if (sweptByAce) {
+      this.lastActionText = `ASSO PIGLIA TUTTO! ${this.getPlayerName(playerId)} raccoglie tutto il tavolo con ${getCardFullNameIT(playedCard)}!`;
+      this.emitEffect('trick_win', playerId);
     } else {
       this.lastActionText = `${this.getPlayerName(playerId)} prende ${capturedNames} con ${getCardFullNameIT(playedCard)}.`;
       this.emitEffect('trick_win', playerId);

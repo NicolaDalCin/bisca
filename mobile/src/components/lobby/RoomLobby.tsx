@@ -10,7 +10,6 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 import {
-  BiscaAssoDenariRule,
   BOT_DIFFICULTY_LABELS,
   BotDifficulty,
   DeckStyle,
@@ -97,7 +96,6 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
   const isTableFull = room.players.length === variants.maxPlayers;
   const canStart =
     isTableFull && activeMeta.allowedCounts.includes(variants.maxPlayers);
-  const assoRule: BiscaAssoDenariRule = variants.biscaAssoDenariRule ?? 'highest';
   const emptySeatsCount = Math.max(0, variants.maxPlayers - room.players.length);
 
   const handleCopyCode = async () => {
@@ -401,75 +399,10 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
           </View>
         )}
 
-        {room.settings.gameType === 'durak' && (
-          <View style={styles.optionGroup}>
-            <Text style={styles.optionLabel}>Mazzo Francese</Text>
-            <View style={styles.pillRow}>
-              {([36, 52] as const).map((sz) => {
-                const active = (variants.durakDeckSize ?? 36) === sz;
-                return (
-                  <Pressable
-                    key={sz}
-                    disabled={!isHost}
-                    onPress={() => updateVariant({ durakDeckSize: sz })}
-                    style={[styles.choicePill, active && styles.choicePillActive]}
-                  >
-                    <Text
-                      style={[styles.choicePillText, active && styles.choicePillTextActive]}
-                    >
-                      {sz} carte ({sz === 36 ? '6-A' : '2-A'})
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
         {room.settings.gameType === 'bisca' && (
           <>
             <View style={styles.optionGroup}>
-              <Text style={styles.optionLabel}>Asso di Denari (Ori)</Text>
-              <View style={styles.pillRow}>
-                <Pressable
-                  disabled={!isHost}
-                  onPress={() => updateVariant({ biscaAssoDenariRule: 'highest' })}
-                  style={[
-                    styles.choicePill,
-                    assoRule === 'highest' && styles.choicePillActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.choicePillText,
-                      assoRule === 'highest' && styles.choicePillTextActive,
-                    ]}
-                  >
-                    Più alta · Batte tutto
-                  </Text>
-                </Pressable>
-                <Pressable
-                  disabled={!isHost}
-                  onPress={() => updateVariant({ biscaAssoDenariRule: 'lowest' })}
-                  style={[
-                    styles.choicePill,
-                    assoRule === 'lowest' && styles.choicePillDanger,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.choicePillText,
-                      assoRule === 'lowest' && { color: '#FCA5A5' },
-                    ]}
-                  >
-                    Più bassa · Perde
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-
-            <View style={styles.optionGroup}>
-              <Text style={styles.optionLabel}>Carte Massime per Mano</Text>
+              <Text style={styles.optionLabel}>Carte Massime per Mano (3 Vite)</Text>
               <View style={styles.pillRow}>
                 {[5, 7, 9].map((maxC) => {
                   const active = (variants.biscaMaxCards ?? 5) === maxC;
@@ -520,33 +453,6 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
             </View>
           </>
         )}
-
-        <View style={styles.optionGroup}>
-          <Text style={styles.optionLabel}>Stile Carte (personale)</Text>
-          <View style={styles.pillRow}>
-            {(
-              [
-                { id: 'trevigiane', label: 'Trevisane' },
-                { id: 'francesi', label: 'Francesi' },
-              ] as const
-            ).map((ds) => {
-              const active = deckStyle === ds.id;
-              return (
-                <Pressable
-                  key={ds.id}
-                  onPress={() => onChangeDeckStyle(ds.id)}
-                  style={[styles.choicePill, active && styles.choicePillActive]}
-                >
-                  <Text
-                    style={[styles.choicePillText, active && styles.choicePillTextActive]}
-                  >
-                    {ds.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
       </View>
     </View>
   );

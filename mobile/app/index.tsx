@@ -14,11 +14,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import {
-  BiscaAssoDenariRule,
   BOT_DIFFICULTY_LABELS,
   BotDifficulty,
   Card,
-  FrenchSuit,
   GameType,
   ItalianSuit,
 } from '@bisca/shared';
@@ -37,25 +35,19 @@ import { useResponsiveLayout } from '../src/theme/useResponsiveLayout';
 
 const DIFFICULTIES: BotDifficulty[] = ['easy', 'medium', 'expert'];
 
-const GAME_ICON_SUIT: Record<GameType, ItalianSuit | FrenchSuit> = {
+const GAME_ICON_SUIT: Record<GameType, ItalianSuit> = {
   briscola: 'spade',
   briscola5: 'denari',
   scopa: 'denari',
   tressette: 'coppe',
   bisca: 'bastoni',
-  durak: 'spades',
+  durak: 'spade',
 };
 
 const TREVISANE_SHOWCASE: Card[] = [
-  { id: 'show-1', suit: 'spade', rank: 3, deck: 'italian40' },
+  { id: 'show-1', suit: 'spade', rank: 7, deck: 'italian40' },
   { id: 'show-2', suit: 'denari', rank: 1, deck: 'italian40' },
   { id: 'show-3', suit: 'coppe', rank: 10, deck: 'italian40' },
-];
-
-const FRENCH_SHOWCASE: Card[] = [
-  { id: 'fshow-1', suit: 'diamonds', rank: 10, deck: 'french36' },
-  { id: 'fshow-2', suit: 'spades', rank: 14, deck: 'french36' },
-  { id: 'fshow-3', suit: 'hearts', rank: 13, deck: 'french36' },
 ];
 
 function getDiffAccent(diff: BotDifficulty): string {
@@ -77,7 +69,6 @@ export default function HomeScreen() {
   const [selectedGame, setSelectedGame] = useState<GameType>('briscola');
   const [maxPlayers, setMaxPlayers] = useState<2 | 3 | 4 | 5>(2);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('medium');
-  const [assoRule, setAssoRule] = useState<BiscaAssoDenariRule>('highest');
 
   // P2P Join Modal
   const [joinModalOpen, setJoinModalOpen] = useState(false);
@@ -95,8 +86,6 @@ export default function HomeScreen() {
   }, []);
 
   const activeMeta = GAMES_META[selectedGame];
-  const showcaseCards = selectedGame === 'durak' ? FRENCH_SHOWCASE : TREVISANE_SHOWCASE;
-  const showcaseDeckStyle = selectedGame === 'durak' ? 'francesi' : 'trevigiane';
 
   const handleSelectGame = (g: GameType) => {
     setSelectedGame(g);
@@ -139,7 +128,6 @@ export default function HomeScreen() {
         game: selectedGame,
         players: String(maxPlayers),
         botDifficulty,
-        assoRule,
         autostart: '1',
       },
     });
@@ -156,7 +144,6 @@ export default function HomeScreen() {
         game: selectedGame,
         players: String(maxPlayers),
         botDifficulty,
-        assoRule,
       },
     });
   };
@@ -189,40 +176,28 @@ export default function HomeScreen() {
       <FeltBackground />
       <View style={styles.heroContent}>
         <View style={styles.heroFan}>
-          <View style={{ transform: [{ rotate: '-13deg' }, { translateY: 6 }], marginRight: -18 }}>
+          <View style={{ transform: [{ rotate: '-13deg' }, { translateY: 6 }], marginRight: -16 }}>
             <PlayingCard
-              card={showcaseCards[0]}
-              deckStyle={showcaseDeckStyle}
+              card={TREVISANE_SHOWCASE[0]}
               size={isShortHeight ? 'xs' : 'sm'}
             />
           </View>
           <View style={{ zIndex: 3, transform: [{ translateY: -4 }] }}>
             <PlayingCard
-              card={showcaseCards[1]}
-              deckStyle={showcaseDeckStyle}
+              card={TREVISANE_SHOWCASE[1]}
               size={isShortHeight ? 'xs' : 'sm'}
-              specialBadge={
-                selectedGame === 'bisca'
-                  ? assoRule === 'highest'
-                    ? 'asso-high'
-                    : 'asso-low'
-                  : null
-              }
             />
           </View>
-          <View style={{ transform: [{ rotate: '13deg' }, { translateY: 6 }], marginLeft: -18 }}>
+          <View style={{ transform: [{ rotate: '13deg' }, { translateY: 6 }], marginLeft: -16 }}>
             <PlayingCard
-              card={showcaseCards[2]}
-              deckStyle={showcaseDeckStyle}
+              card={TREVISANE_SHOWCASE[2]}
               size={isShortHeight ? 'xs' : 'sm'}
             />
           </View>
         </View>
 
         <View style={styles.heroTextCol}>
-          <Text style={styles.heroEyebrow}>
-            {selectedGame === 'durak' ? 'MAZZO FRANCESE' : 'CARTE TREVISANE'}
-          </Text>
+          <Text style={styles.heroEyebrow}>CARTE TREVISANE</Text>
           <Text style={styles.heroTitle}>{activeMeta.title}</Text>
           <Text style={styles.heroSubtitle} numberOfLines={2}>
             {activeMeta.subtitle}
@@ -308,46 +283,6 @@ export default function HomeScreen() {
           })}
         </View>
       </View>
-
-      {selectedGame === 'bisca' && (
-        <View style={styles.settingBlock}>
-          <Text style={styles.settingLabel}>Asso di Denari (Ori)</Text>
-          <View style={styles.pillRow}>
-            <Pressable
-              onPress={() => setAssoRule('highest')}
-              style={[
-                styles.choicePill,
-                assoRule === 'highest' && styles.choicePillActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.choicePillText,
-                  assoRule === 'highest' && styles.choicePillTextActive,
-                ]}
-              >
-                Più alta · Batte tutto
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setAssoRule('lowest')}
-              style={[
-                styles.choicePill,
-                assoRule === 'lowest' && styles.choicePillDanger,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.choicePillText,
-                  assoRule === 'lowest' && { color: '#FCA5A5' },
-                ]}
-              >
-                Più bassa · Perde
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      )}
 
       {/* Primary Offline CTA */}
       <Pressable onPress={handleQuickPlayBots} style={styles.primaryCta}>

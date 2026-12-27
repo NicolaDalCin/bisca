@@ -88,7 +88,7 @@ export default function RoomScreen() {
 
   useEffect(() => {
     loadPlayerProfile().then((loaded) => {
-      setDeckStyle(loaded.deckStyle);
+      setDeckStyle('trevigiane');
       setSoundMuted(loaded.soundMuted);
       if (!loaded.nickname.trim()) {
         setNeedsNickname(true);
@@ -131,7 +131,7 @@ export default function RoomScreen() {
     quickStart,
   });
 
-  // Automatically default visual deck based on active game (Durak -> French, Italian games incl. Bisca -> Trevigiane)
+  // Tutti i giochi (incluso Durak) usano le Carte Trevigiane
   useEffect(() => {
     if (gameView) {
       setDeckStyle(GAMES_META[gameView.gameType].defaultDeckStyle);
