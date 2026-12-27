@@ -39,6 +39,7 @@ const DIFFICULTIES: BotDifficulty[] = ['easy', 'medium', 'expert'];
 
 const GAME_ICON_SUIT: Record<GameType, ItalianSuit | FrenchSuit> = {
   briscola: 'spade',
+  briscola5: 'denari',
   scopa: 'denari',
   tressette: 'coppe',
   bisca: 'bastoni',
@@ -74,7 +75,7 @@ export default function HomeScreen() {
 
   // Quick Play Offline vs Bots
   const [selectedGame, setSelectedGame] = useState<GameType>('briscola');
-  const [maxPlayers, setMaxPlayers] = useState<2 | 3 | 4>(2);
+  const [maxPlayers, setMaxPlayers] = useState<2 | 3 | 4 | 5>(2);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('medium');
   const [assoRule, setAssoRule] = useState<BiscaAssoDenariRule>('highest');
 

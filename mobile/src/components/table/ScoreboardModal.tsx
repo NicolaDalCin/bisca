@@ -1,7 +1,7 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { GameClientView, Player } from '@bisca/shared';
+import { GameClientView, getCardFullNameIT, Player } from '@bisca/shared';
 import { COLORS, RADIUS } from '../../theme/tokens';
 
 interface ScoreboardModalProps {
@@ -44,7 +44,9 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
             <Text style={styles.title}>
               {isGameOver
                 ? view.winnerLabel || 'Partita conclusa'
-                : 'Punti svelati!'}
+                : view.gameType === 'briscola5' && view.winnerLabel
+                  ? `Vincono ${view.winnerLabel}`
+                  : 'Punti svelati!'}
             </Text>
             <Text style={styles.subtitle}>{view.lastActionText}</Text>
           </View>
@@ -54,14 +56,78 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
             contentContainerStyle={styles.bodyContent}
             showsVerticalScrollIndicator={false}
           >
+            {/* BRISCOLA A 5 BREAKDOWN */}
+            {view.gameType === 'briscola5' && view.specific.briscola5?.breakdown && (
+              <>
+                {(() => {
+                  const br = view.specific.briscola5!.breakdown!;
+                  return (
+                    <>
+                      <View
+                        style={[
+                          styles.scoreRowCard,
+                          br.callerWon ? styles.scoreRowWinner : styles.scoreRowDanger,
+                        ]}
+                      >
+                        <View style={styles.statRow}>
+                          <Text style={styles.statLabel}>
+                            Chiamata: {getCardFullNameIT(br.calledCard)}
+                          </Text>
+                          <Text style={styles.statBig}>Obiettivo {br.targetBid} pt</Text>
+                        </View>
+                        <Text style={styles.detailLine}>
+                          Chiamante{br.isSoloCall ? ' (da solo)' : ' + Socio'}:{' '}
+                          {br.callerTeamPoints} pt · Difensori: {br.defendersPoints} pt
+                        </Text>
+                      </View>
+
+                      {br.deltas.map((d) => {
+                        const positive = d.delta > 0;
+                        return (
+                          <View
+                            key={d.playerId}
+                            style={[
+                              styles.scoreRowCard,
+                              positive && styles.scoreRowWinner,
+                            ]}
+                          >
+                            <View style={styles.statRow}>
+                              <View style={styles.labelRow}>
+                                <Text style={styles.statLabel}>{d.label}</Text>
+                                <View style={styles.miniPill}>
+                                  <Text style={styles.miniPillText}>{d.role}</Text>
+                                </View>
+                              </View>
+                              <View style={styles.statRight}>
+                                <Text
+                                  style={[
+                                    styles.statBig,
+                                    { color: positive ? COLORS.success : '#FCA5A5' },
+                                  ]}
+                                >
+                                  {d.delta >= 0 ? `+${d.delta}` : d.delta}
+                                </Text>
+                                <Text style={styles.statSub}>Totale: {d.totalScore}</Text>
+                              </View>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </>
+                  );
+                })()}
+              </>
+            )}
+
             {/* BRISCOLA BREAKDOWN */}
             {view.gameType === 'briscola' && view.specific.briscolaBreakdown && (
               <>
                 {(() => {
                   const rows = view.specific.briscolaBreakdown!;
                   const maxPts = Math.max(...rows.map((r) => r.roundPoints));
+                  const topCount = rows.filter((r) => r.roundPoints === maxPts).length;
                   return rows.map((row) => {
-                    const isTop = row.roundPoints === maxPts && maxPts > 60;
+                    const isTop = row.roundPoints === maxPts && topCount === 1;
                     const pct = Math.min(100, Math.round((row.roundPoints / 120) * 100));
                     return (
                       <View

@@ -16,14 +16,20 @@ export interface Card {
   deck: DeckKind;
 }
 
-export type GameType = 'briscola' | 'scopa' | 'tressette' | 'durak' | 'bisca';
+export type GameType =
+  | 'briscola'
+  | 'briscola5'
+  | 'scopa'
+  | 'tressette'
+  | 'durak'
+  | 'bisca';
 
 export type BotDifficulty = 'easy' | 'medium' | 'expert';
 
 export type BiscaAssoDenariRule = 'highest' | 'lowest';
 
 export interface GameVariants {
-  maxPlayers: 2 | 3 | 4;
+  maxPlayers: 2 | 3 | 4 | 5;
   briscolaBestOf?: 1 | 3;
   scopaTargetScore?: 11 | 21;
   tressetteTargetScore?: 21 | 31;
@@ -119,6 +125,26 @@ export interface BriscolaTeamBreakdown {
   setsWon: number;
 }
 
+export interface Briscola5PlayerDelta {
+  playerId: string;
+  label: string;
+  role: 'Chiamante' | 'Socio' | 'Difensore';
+  delta: number;
+  totalScore: number;
+}
+
+export interface Briscola5Breakdown {
+  callerId: string;
+  partnerId: string;
+  isSoloCall: boolean;
+  calledCard: Card;
+  targetBid: number;
+  callerTeamPoints: number;
+  defendersPoints: number;
+  callerWon: boolean;
+  deltas: Briscola5PlayerDelta[];
+}
+
 export interface BiscaRoundResult {
   round: number;
   cards: number;
@@ -131,18 +157,37 @@ export interface DurakBoutPair {
 }
 
 export interface GameSpecificView {
-  // Trick-taking games (Briscola, Tressette, Bisca)
+  // Trick-taking games (Briscola, Briscola a 5, Tressette, Bisca)
   tableCards?: TrickCard[];
   lastTrick?: {
     cards: TrickCard[];
     winnerId: string;
   };
   capturedCounts?: Record<string, number>;
+  /** In 3-player Briscola / Tressette, the single 2 removed to bring deck from 40 to 39 cards */
+  removedCard?: Card | null;
 
   // Briscola
   briscolaSetsWon?: Record<string, number>;
   briscolaTargetSets?: number;
   briscolaBreakdown?: BriscolaTeamBreakdown[];
+
+  // Briscola a 5 (Chiamata)
+  briscola5?: {
+    highestBid: number;
+    highestBidderId: string | null;
+    passedPlayerIds: string[];
+    playerBids: Record<string, number | 'pass' | null>;
+    callerId: string | null;
+    calledCard: Card | null;
+    /** Only visible to the secret partner themselves until the called card is played (or at round end) */
+    partnerId: string | null;
+    partnerRevealed: boolean;
+    isSoloCall: boolean;
+    minNextBid: number;
+    canPass: boolean;
+    breakdown?: Briscola5Breakdown;
+  };
 
   // Scopa
   scopaTableCards?: Card[];
@@ -198,6 +243,7 @@ export interface GameSpecificView {
 export type GamePhase =
   | 'playing'
   | 'bidding'
+  | 'calling_card'
   | 'choosing_capture'
   | 'trick_resolve'
   | 'round_over'
@@ -231,6 +277,9 @@ export type GameAction =
   | { type: 'DURAK_PASS' }
   | { type: 'DURAK_TAKE' }
   | { type: 'BISCA_BID'; bid: number }
+  | { type: 'BRISCOLA5_BID'; bid: number }
+  | { type: 'BRISCOLA5_PASS' }
+  | { type: 'BRISCOLA5_CALL'; suit: ItalianSuit; rank: number }
   | { type: 'NEXT_ROUND' };
 
 // WebRTC Signaling payloads (used by legacy server & P2P media relay)

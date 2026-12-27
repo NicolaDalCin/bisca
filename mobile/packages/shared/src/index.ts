@@ -2,6 +2,7 @@ export * from './types';
 export * from './deck';
 export * from './engine/BaseGameEngine';
 export * from './engine/BriscolaEngine';
+export * from './engine/Briscola5Engine';
 export * from './engine/ScopaEngine';
 export * from './engine/TressetteEngine';
 export * from './engine/DurakEngine';

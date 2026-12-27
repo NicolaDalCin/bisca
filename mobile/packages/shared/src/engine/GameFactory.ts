@@ -1,6 +1,7 @@
 import { GameType, GameVariants, Player } from '../types';
 import { BaseGameEngine } from './BaseGameEngine';
 import { BiscaEngine } from './BiscaEngine';
+import { Briscola5Engine } from './Briscola5Engine';
 import { BriscolaEngine } from './BriscolaEngine';
 import { DurakEngine } from './DurakEngine';
 import { ScopaEngine } from './ScopaEngine';
@@ -14,6 +15,8 @@ export function createGameEngine(
   switch (gameType) {
     case 'briscola':
       return new BriscolaEngine(players, variants);
+    case 'briscola5':
+      return new Briscola5Engine(players, variants);
     case 'scopa':
       return new ScopaEngine(players, variants);
     case 'tressette':
@@ -30,9 +33,21 @@ export function createGameEngine(
 }
 
 export function validatePlayerCountForGame(gameType: GameType, count: number): string | null {
-  if (gameType === 'briscola' || gameType === 'scopa' || gameType === 'tressette') {
+  if (gameType === 'briscola5') {
+    if (count !== 5) {
+      return 'Briscola a 5 richiede esattamente 5 giocatori.';
+    }
+    return null;
+  }
+  if (gameType === 'scopa') {
     if (count !== 2 && count !== 4) {
-      return `${gameType.charAt(0).toUpperCase() + gameType.slice(1)} richiede esattamente 2 o 4 giocatori (a coppie).`;
+      return 'Scopa richiede esattamente 2 o 4 giocatori (Scopone 2v2).';
+    }
+    return null;
+  }
+  if (gameType === 'briscola' || gameType === 'tressette') {
+    if (count !== 2 && count !== 3 && count !== 4) {
+      return `${gameType.charAt(0).toUpperCase() + gameType.slice(1)} richiede 2, 3 o 4 giocatori.`;
     }
     return null;
   }

@@ -73,6 +73,28 @@ function chooseEasyAction(
     return bidActions[0];
   }
 
+  // For Briscola a 5 auction, easy bots pass often or bid minimum increment realistically
+  if (
+    legal.some((a) => a.type === 'BRISCOLA5_PASS' || a.type === 'BRISCOLA5_BID')
+  ) {
+    const passAct = legal.find((a) => a.type === 'BRISCOLA5_PASS');
+    const bidActs = legal.filter(
+      (a): a is Extract<GameAction, { type: 'BRISCOLA5_BID' }> =>
+        a.type === 'BRISCOLA5_BID'
+    );
+    const minBidAct = bidActs.sort((a, b) => a.bid - b.bid)[0];
+    if (passAct && (!minBidAct || minBidAct.bid > 70 || rng() < 0.65)) {
+      return passAct;
+    }
+    return minBidAct ?? legal[0];
+  }
+
+  // For Briscola a 5 card calling, pick among high missing cards
+  if (legal[0].type === 'BRISCOLA5_CALL') {
+    const topCalls = legal.slice(0, Math.min(8, legal.length));
+    return topCalls[Math.floor(rng() * topCalls.length)];
+  }
+
   // Otherwise 100% legal uniform random (occasionally skipping obvious Durak pass/take logic)
   const idx = Math.floor(rng() * legal.length);
   return legal[idx];
@@ -253,6 +275,15 @@ export function chooseBotActionSync(
   if (legal.length === 0) return null;
   if (legal.length === 1) return legal[0];
 
+  // For Briscola a 5 auction & calling card, use the calibrated suit-strength evaluator
+  if (
+    legal[0].type === 'BRISCOLA5_PASS' ||
+    legal[0].type === 'BRISCOLA5_BID' ||
+    legal[0].type === 'BRISCOLA5_CALL'
+  ) {
+    return engine.chooseMediumAction(playerId);
+  }
+
   const obs = engine.getObservation(playerId);
   const timeBudgetMs = options.timeBudgetMs ?? 520;
   const deadline = Date.now() + timeBudgetMs;
@@ -332,6 +363,12 @@ export async function chooseBotActionAsync(
     if (legal.length === 0) return null;
     if (legal.length === 1) {
       chosen = legal[0];
+    } else if (
+      legal[0].type === 'BRISCOLA5_PASS' ||
+      legal[0].type === 'BRISCOLA5_BID' ||
+      legal[0].type === 'BRISCOLA5_CALL'
+    ) {
+      chosen = engine.chooseMediumAction(playerId);
     } else {
       const obs = engine.getObservation(playerId);
       const timeBudgetMs = options.timeBudgetMs ?? 520;

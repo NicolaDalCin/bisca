@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BiscaEngine,
   BotDifficulty,
+  Briscola5Engine,
   BriscolaEngine,
   chooseBotActionAsync,
   chooseBotActionSync,
@@ -12,7 +13,12 @@ import {
   sampleDeterminization,
   ScopaEngine,
   TressetteEngine,
+  validatePlayerCountForGame,
 } from '@bisca/shared';
+import {
+  parseVoiceAuctionTranscript,
+  validateVoiceAuctionCommand,
+} from '../../../mobile/src/lib/voiceBidParser';
 
 function makePlayers(count: number): Player[] {
   return Array.from({ length: count }, (_, i) => ({
@@ -348,6 +354,209 @@ describe('3-Tier Bot AI (easy / medium / expert ISMCTS) across all 5 games', () 
       expect(engine.getPhase()).toBe('game_over');
       const v = engine.getClientView('p1');
       expect(v.specific.bisca?.assoDenariRule).toBe(rule);
+    }
+  });
+});
+
+describe('Authentic Italian Rules: 3p Briscola, 3p Tressette, 4p Scopone, Briscola a 5 & Voice Auction', () => {
+  it('Briscola in 3: removes a random 2 (39 cards) and completes a full match with bots', () => {
+    expect(validatePlayerCountForGame('briscola', 3)).toBeNull();
+    const players = makePlayers(3);
+    const engine = new BriscolaEngine(players, { maxPlayers: 3, briscolaBestOf: 1 });
+    engine.start();
+
+    const v0 = engine.getClientView('p1');
+    expect(v0.specific.removedCard).toBeDefined();
+    expect(v0.specific.removedCard?.rank).toBe(2);
+    // 3 players * 3 cards + 30 deck = 39 cards total
+    expect(v0.deckCount).toBe(30);
+    expect(v0.myHand.length).toBe(3);
+
+    const diffs: BotDifficulty[] = ['easy', 'medium', 'expert'];
+    let safety = 0;
+    while (engine.getPhase() !== 'game_over' && safety < 250) {
+      safety++;
+      if (engine.getPhase() === 'trick_resolve') {
+        engine.resolvePendingTransition();
+        continue;
+      }
+      const turnId = engine.getClientView('p1').currentTurnPlayerId!;
+      const diff = diffs[Number(turnId.slice(1)) % 3];
+      const act = chooseBotActionSync(engine, turnId, diff, {
+        iterations: 20,
+        timeBudgetMs: 60,
+      })!;
+      expect(engine.handleAction(turnId, act).ok).toBe(true);
+    }
+
+    expect(engine.getPhase()).toBe('game_over');
+    const fin = engine.getClientView('p1');
+    const totalPts = Object.values(fin.scores).reduce((s, n) => s + n, 0);
+    expect(totalPts).toBe(120);
+  });
+
+  it('Tressette in 3: removes a random 2, deals 13 cards each (0 deck), and completes a round', () => {
+    expect(validatePlayerCountForGame('tressette', 3)).toBeNull();
+    const players = makePlayers(3);
+    const engine = new TressetteEngine(players, { maxPlayers: 3, tressetteTargetScore: 21 });
+    engine.start();
+
+    const v0 = engine.getClientView('p1');
+    expect(v0.specific.removedCard?.rank).toBe(2);
+    expect(v0.deckCount).toBe(0);
+    expect(v0.myHand.length).toBe(13);
+    expect(v0.handCounts.p2).toBe(13);
+    expect(v0.handCounts.p3).toBe(13);
+
+    let safety = 0;
+    while (
+      engine.getPhase() !== 'round_over' &&
+      engine.getPhase() !== 'game_over' &&
+      safety < 200
+    ) {
+      safety++;
+      if (engine.getPhase() === 'trick_resolve') {
+        engine.resolvePendingTransition();
+        continue;
+      }
+      const turnId = engine.getClientView('p1').currentTurnPlayerId!;
+      const act = chooseBotActionSync(engine, turnId, 'medium')!;
+      expect(engine.handleAction(turnId, act).ok).toBe(true);
+    }
+
+    expect(['round_over', 'game_over']).toContain(engine.getPhase());
+  });
+
+  it('Scopa in 4 (Scopone): deals all 40 cards immediately (10 each, 0 on table, 0 deck) and finishes a round', () => {
+    expect(validatePlayerCountForGame('scopa', 4)).toBeNull();
+    const players = makePlayers(4);
+    players.forEach((p, idx) => (p.team = (idx % 2) as 0 | 1));
+    const engine = new ScopaEngine(players, { maxPlayers: 4, scopaTargetScore: 11 });
+    engine.start();
+
+    const v0 = engine.getClientView('p1');
+    expect(v0.deckCount).toBe(0);
+    expect(v0.specific.scopaTableCards?.length).toBe(0);
+    expect(v0.myHand.length).toBe(10);
+    expect(v0.handCounts.p2).toBe(10);
+    expect(v0.handCounts.p3).toBe(10);
+    expect(v0.handCounts.p4).toBe(10);
+
+    let safety = 0;
+    while (
+      engine.getPhase() !== 'round_over' &&
+      engine.getPhase() !== 'game_over' &&
+      safety < 200
+    ) {
+      safety++;
+      const turnId = engine.getClientView('p1').currentTurnPlayerId!;
+      const act = chooseBotActionSync(engine, turnId, 'medium')!;
+      expect(engine.handleAction(turnId, act).ok).toBe(true);
+    }
+
+    expect(['round_over', 'game_over']).toContain(engine.getPhase());
+  });
+
+  it('Briscola a 5: deals 8 cards each, validates auction 61-120, keeps partner secret until played, and scores round', () => {
+    expect(validatePlayerCountForGame('briscola5', 5)).toBeNull();
+    expect(validatePlayerCountForGame('briscola5', 4)).not.toBeNull();
+
+    const players = makePlayers(5);
+    const engine = new Briscola5Engine(players, { maxPlayers: 5 });
+    engine.start();
+
+    const v0 = engine.getClientView('p1');
+    expect(v0.phase).toBe('bidding');
+    expect(v0.deckCount).toBe(0);
+    expect(v0.myHand.length).toBe(8);
+    expect(Object.values(v0.handCounts)).toEqual([8, 8, 8, 8, 8]);
+
+    // Reject bid below 61
+    expect(engine.handleAction('p1', { type: 'BRISCOLA5_BID', bid: 55 }).ok).toBe(false);
+    // Valid opening bid 65
+    expect(engine.handleAction('p1', { type: 'BRISCOLA5_BID', bid: 65 }).ok).toBe(true);
+    // Reject equal/lower bid 65
+    expect(engine.handleAction('p2', { type: 'BRISCOLA5_BID', bid: 65 }).ok).toBe(false);
+    // Remaining 4 players pass -> p1 wins auction at 65
+    expect(engine.handleAction('p2', { type: 'BRISCOLA5_PASS' }).ok).toBe(true);
+    expect(engine.handleAction('p3', { type: 'BRISCOLA5_PASS' }).ok).toBe(true);
+    expect(engine.handleAction('p4', { type: 'BRISCOLA5_PASS' }).ok).toBe(true);
+    expect(engine.handleAction('p5', { type: 'BRISCOLA5_PASS' }).ok).toBe(true);
+
+    expect(engine.getPhase()).toBe('calling_card');
+    // Pick a card NOT in p1's hand so partner is another player
+    const p1Ids = new Set(engine.getClientView('p1').myHand.map((c) => c.id));
+    const missingRank = [1, 3, 10, 9, 8, 7, 6, 5, 4, 2].find((r) => !p1Ids.has(`coppe-${r}`))!;
+    expect(
+      engine.handleAction('p1', { type: 'BRISCOLA5_CALL', suit: 'coppe', rank: missingRank }).ok
+    ).toBe(true);
+
+    expect(engine.getPhase()).toBe('playing');
+    // Caller must NOT see secret partner before card is played
+    expect(engine.getClientView('p1').specific.briscola5?.partnerId).toBeNull();
+
+    // Play out all 8 tricks with mixed bots (including expert ISMCTS)
+    const diffs: BotDifficulty[] = ['easy', 'medium', 'expert'];
+    let safety = 0;
+    while (engine.getPhase() !== 'round_over' && safety < 150) {
+      safety++;
+      if (engine.getPhase() === 'trick_resolve') {
+        engine.resolvePendingTransition();
+        continue;
+      }
+      const turnId = engine.getClientView('p1').currentTurnPlayerId!;
+      const diff = diffs[Number(turnId.slice(1)) % 3];
+      const act = chooseBotActionSync(engine, turnId, diff, {
+        iterations: 16,
+        timeBudgetMs: 50,
+      })!;
+      expect(engine.handleAction(turnId, act).ok).toBe(true);
+    }
+
+    expect(engine.getPhase()).toBe('round_over');
+    const fin = engine.getClientView('p1');
+    const br = fin.specific.briscola5?.breakdown;
+    expect(br).toBeDefined();
+    expect(br!.callerTeamPoints + br!.defendersPoints).toBe(120);
+    expect(br!.deltas.length).toBe(5);
+    // Sum of all player deltas in 2v3 (+2, +1, -1, -1, -1) is always 0!
+    const deltaSum = br!.deltas.reduce((s, d) => s + d.delta, 0);
+    expect(deltaSum).toBe(0);
+  });
+
+  it('Italian voice auction parser recognizes digits, spoken numbers, pass, and validates bounds', () => {
+    expect(parseVoiceAuctionTranscript('sessantacinque')).toEqual({
+      kind: 'bid',
+      value: 65,
+      raw: 'sessantacinque',
+    });
+    expect(parseVoiceAuctionTranscript('chiamo 74')).toEqual({
+      kind: 'bid',
+      value: 74,
+      raw: 'chiamo 74',
+    });
+    expect(parseVoiceAuctionTranscript('cento cinque')).toEqual({
+      kind: 'bid',
+      value: 105,
+      raw: 'cento cinque',
+    });
+    expect(parseVoiceAuctionTranscript('centoventi')).toEqual({
+      kind: 'bid',
+      value: 120,
+      raw: 'centoventi',
+    });
+    expect(parseVoiceAuctionTranscript('passo')).toEqual({
+      kind: 'pass',
+      raw: 'passo',
+    });
+
+    const tooLow = validateVoiceAuctionCommand({ kind: 'bid', value: 64, raw: '64' }, 66, true);
+    expect(tooLow.valid).toBe(false);
+
+    const validBid = validateVoiceAuctionCommand({ kind: 'bid', value: 68, raw: '68' }, 66, true);
+    expect(validBid.valid).toBe(true);
+    if (validBid.valid) {
+      expect(validBid.action).toEqual({ type: 'BRISCOLA5_BID', bid: 68 });
     }
   });
 });

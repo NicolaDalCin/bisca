@@ -94,7 +94,9 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
   const { variants } = room.settings;
   const statusInfo = getStatusInfo(p2pStatus, connectedPeersCount);
 
-  const canStart = activeMeta.allowedCounts.includes(room.players.length as 2 | 3 | 4);
+  const isTableFull = room.players.length === variants.maxPlayers;
+  const canStart =
+    isTableFull && activeMeta.allowedCounts.includes(variants.maxPlayers);
   const assoRule: BiscaAssoDenariRule = variants.biscaAssoDenariRule ?? 'highest';
   const emptySeatsCount = Math.max(0, variants.maxPlayers - room.players.length);
 
@@ -608,17 +610,23 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
             disabled={!canStart}
             style={[styles.startBtn, !canStart && styles.startBtnDisabled]}
           >
-            <Ionicons name="play" size={18} color="#1A1405" />
+            <Ionicons
+              name={canStart ? 'play' : 'hourglass-outline'}
+              size={18}
+              color="#1A1405"
+            />
             <Text style={styles.startBtnText}>
               {canStart
                 ? `Inizia ${activeMeta.shortTitle}`
-                : `Servono ${activeMeta.playersLabel}`}
+                : `In attesa giocatori (${room.players.length}/${variants.maxPlayers})`}
             </Text>
           </Pressable>
         ) : (
           <View style={styles.waitingBox}>
             <Text style={styles.waitingText}>
-              In attesa che l’Host avvii {activeMeta.shortTitle}...
+              {isTableFull
+                ? `Tavolo completo! In attesa che l’Host avvii ${activeMeta.shortTitle}...`
+                : `In attesa giocatori (${room.players.length}/${variants.maxPlayers})...`}
             </Text>
           </View>
         )}

@@ -79,16 +79,6 @@ export class ScopaEngine extends BaseGameEngine {
   }
 
   private startRound(): void {
-    let deck: Card[] = [];
-    let initialTable: Card[] = [];
-    do {
-      deck = shuffleDeck(createDeck('italian40'));
-      initialTable = deck.splice(0, 4);
-    } while (initialTable.filter((c) => c.rank === 10).length >= 3);
-
-    this.deck = deck;
-    this.tableCards = initialTable;
-    this.seenPlayedCards = new Set(initialTable.map((c) => c.id));
     this.hands.clear();
     this.captured.clear();
     this.scopeCounts.clear();
@@ -104,10 +94,35 @@ export class ScopaEngine extends BaseGameEngine {
       this.scopeCounts.set(key, 0);
     }
 
-    this.dealThreeEach();
+    if (this.players.length === 4) {
+      // Scopa in 4 (Scopone Scientifico): tutte e 40 le carte distribuite subito (10 a testa, 0 sul tavolo)
+      const fullDeck = shuffleDeck(createDeck('italian40'));
+      this.tableCards = [];
+      this.seenPlayedCards = new Set();
+      for (const player of this.players) {
+        this.hands.set(player.id, fullDeck.splice(0, 10));
+      }
+      this.deck = [];
+    } else {
+      let deck: Card[] = [];
+      let initialTable: Card[] = [];
+      do {
+        deck = shuffleDeck(createDeck('italian40'));
+        initialTable = deck.splice(0, 4);
+      } while (initialTable.filter((c) => c.rank === 10).length >= 3);
+
+      this.deck = deck;
+      this.tableCards = initialTable;
+      this.seenPlayedCards = new Set(initialTable.map((c) => c.id));
+      this.dealThreeEach();
+    }
+
     this.currentTurnIndex = (this.dealerIndex + 1) % this.players.length;
     this.phase = 'playing';
-    this.lastActionText = `Nuova smazzata di Scopa! Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
+    this.lastActionText =
+      this.players.length === 4
+        ? `Scopone a 4 (10 carte a testa)! Tocca a ${this.players[this.currentTurnIndex].nickname}.`
+        : `Nuova smazzata di Scopa! Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
     this.emitEffect('card_play', undefined, this.lastActionText);
   }
 

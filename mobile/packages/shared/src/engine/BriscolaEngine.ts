@@ -51,6 +51,7 @@ export class BriscolaEngine extends BaseGameEngine {
   private pendingTrickWinnerId: string | null = null;
   private roundBreakdown: BriscolaTeamBreakdown[] = [];
   private seenPlayedCards: Set<string> = new Set();
+  private removedCard: Card | null = null;
 
   constructor(players: Player[], variants: GameVariants) {
     super('briscola', players, variants);
@@ -90,6 +91,17 @@ export class BriscolaEngine extends BaseGameEngine {
     this.winnerIds = [];
     this.winnerLabel = undefined;
     this.seenPlayedCards.clear();
+    this.removedCard = null;
+
+    // In 3-player Briscola, remove one random 2 (39 cards -> 3 each + 10 exact draws of 3)
+    if (this.players.length === 3) {
+      const twoIdx = this.deck.findIndex((c) => c.rank === 2);
+      if (twoIdx >= 0) {
+        const [removed] = this.deck.splice(twoIdx, 1);
+        this.removedCard = removed;
+        this.seenPlayedCards.add(removed.id);
+      }
+    }
 
     for (const key of this.scoreKeys) {
       this.captured.set(key, []);
@@ -106,7 +118,10 @@ export class BriscolaEngine extends BaseGameEngine {
 
     this.currentTurnIndex = this.startingPlayerIndex % this.players.length;
     this.phase = 'playing';
-    this.lastActionText = `Briscola: ${getCardFullNameIT(revealed)}. Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
+    const removedNote = this.removedCard
+      ? ` (tolto il ${getCardFullNameIT(this.removedCard)})`
+      : '';
+    this.lastActionText = `Briscola: ${getCardFullNameIT(revealed)}${removedNote}. Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
     this.emitEffect('card_play', undefined, this.lastActionText);
   }
 
@@ -124,6 +139,7 @@ export class BriscolaEngine extends BaseGameEngine {
       handCounts[p.id] = this.hands.get(p.id)?.length ?? 0;
     }
     const seen = new Set<string>(this.seenPlayedCards);
+    if (this.removedCard) seen.add(this.removedCard.id);
     for (const tc of this.tableCards) seen.add(tc.card.id);
     for (const key of this.scoreKeys) {
       for (const c of this.captured.get(key) ?? []) seen.add(c.id);
@@ -173,15 +189,19 @@ export class BriscolaEngine extends BaseGameEngine {
     clone.pendingTrickWinnerId = this.pendingTrickWinnerId;
     clone.roundBreakdown = this.roundBreakdown.map((b) => ({ ...b }));
     clone.seenPlayedCards = new Set(this.seenPlayedCards);
+    clone.removedCard = this.removedCard ? { ...this.removedCard } : null;
     return clone;
   }
 
   public evaluateState(playerId: string): number {
     const myKey = this.getScoreKey(playerId, this.isTeamGame);
-    const oppKey = this.scoreKeys.find((k) => k !== myKey) ?? myKey;
     const myPts = this.calculatePilePoints(this.captured.get(myKey) ?? []);
-    const oppPts = this.calculatePilePoints(this.captured.get(oppKey) ?? []);
-    let score = myPts - oppPts;
+    const oppKeys = this.scoreKeys.filter((k) => k !== myKey);
+    const maxOppPts =
+      oppKeys.length > 0
+        ? Math.max(...oppKeys.map((k) => this.calculatePilePoints(this.captured.get(k) ?? [])))
+        : 0;
+    let score = myPts - maxOppPts;
 
     // Bonus for unplayed value/trumps still in my hand (or teammate's in simulation)
     const hand = this.hands.get(playerId) ?? [];
@@ -193,8 +213,8 @@ export class BriscolaEngine extends BaseGameEngine {
     }
 
     if (this.phase === 'game_over' || this.phase === 'round_over') {
-      if (myPts > oppPts) score += 20;
-      else if (oppPts > myPts) score -= 20;
+      if (myPts > maxOppPts) score += 20;
+      else if (maxOppPts > myPts) score -= 20;
     }
 
     return score;
@@ -329,13 +349,9 @@ export class BriscolaEngine extends BaseGameEngine {
       pointsByKey[key] = this.calculatePilePoints(this.captured.get(key) ?? []);
     }
 
-    const [k0, k1] = this.scoreKeys;
-    const p0 = pointsByKey[k0] ?? 0;
-    const p1 = pointsByKey[k1] ?? 0;
-
-    let roundWinnerKey: string | null = null;
-    if (p0 > p1) roundWinnerKey = k0;
-    else if (p1 > p0) roundWinnerKey = k1;
+    const maxPts = Math.max(...this.scoreKeys.map((k) => pointsByKey[k] ?? 0));
+    const topKeys = this.scoreKeys.filter((k) => (pointsByKey[k] ?? 0) === maxPts);
+    const roundWinnerKey: string | null = topKeys.length === 1 ? topKeys[0] : null;
 
     if (roundWinnerKey) {
       this.setsWon.set(roundWinnerKey, (this.setsWon.get(roundWinnerKey) ?? 0) + 1);
@@ -348,6 +364,7 @@ export class BriscolaEngine extends BaseGameEngine {
       setsWon: this.setsWon.get(key) ?? 0,
     }));
 
+    const scoreSummary = this.scoreKeys.map((k) => pointsByKey[k] ?? 0).join(' - ');
     const matchWinnerKey = this.scoreKeys.find(
       (key) => (this.setsWon.get(key) ?? 0) >= this.targetSets
     );
@@ -366,15 +383,15 @@ export class BriscolaEngine extends BaseGameEngine {
         this.lastActionText = `Partita finita! Vince ${this.winnerLabel}!`;
       } else {
         this.winnerIds = [];
-        this.winnerLabel = 'Pareggio 60-60!';
-        this.lastActionText = 'Pareggio perfetto 60 a 60!';
+        this.winnerLabel = `Pareggio (${scoreSummary})!`;
+        this.lastActionText = `Pareggio perfetto (${scoreSummary})!`;
       }
       this.emitEffect('game_over', this.winnerIds[0], this.lastActionText);
     } else {
       this.phase = 'round_over';
       this.lastActionText = roundWinnerKey
-        ? `Mano ${this.roundNumber} conclusa (${p0} - ${p1}).`
-        : `Mano ${this.roundNumber} in parità 60 - 60!`;
+        ? `Mano ${this.roundNumber} conclusa (${scoreSummary}).`
+        : `Mano ${this.roundNumber} in parità (${scoreSummary})!`;
       this.emitEffect('round_over', undefined, this.lastActionText);
     }
   }
@@ -485,6 +502,7 @@ export class BriscolaEngine extends BaseGameEngine {
         tableCards: [...this.tableCards],
         lastTrick: this.lastTrick,
         capturedCounts,
+        removedCard: this.removedCard,
         briscolaSetsWon,
         briscolaTargetSets: this.targetSets,
         briscolaBreakdown: this.roundBreakdown.length > 0 ? this.roundBreakdown : undefined,

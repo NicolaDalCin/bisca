@@ -54,6 +54,7 @@ export class TressetteEngine extends BaseGameEngine {
   private seenPlayedCards: Set<string> = new Set();
   private voidSuits: Map<string, Set<Suit>> = new Map();
   private knownCards: Map<string, Card[]> = new Map();
+  private removedCard: Card | null = null;
 
   constructor(players: Player[], variants: GameVariants) {
     super('tressette', players, variants);
@@ -97,13 +98,25 @@ export class TressetteEngine extends BaseGameEngine {
     this.seenPlayedCards.clear();
     this.voidSuits.clear();
     this.knownCards.clear();
+    this.removedCard = null;
+
+    // In 3-player Tressette, remove one random 2 (39 cards -> 13 cards dealt to each player)
+    if (this.players.length === 3) {
+      const twoIdx = this.deck.findIndex((c) => c.rank === 2);
+      if (twoIdx >= 0) {
+        const [removed] = this.deck.splice(twoIdx, 1);
+        this.removedCard = removed;
+        this.seenPlayedCards.add(removed.id);
+      }
+    }
 
     for (const key of this.scoreKeys) {
       this.captured.set(key, []);
     }
 
+    const cardsPerPlayer = this.players.length === 3 ? 13 : 10;
     for (const player of this.players) {
-      const hand = this.deck.splice(0, 10);
+      const hand = this.deck.splice(0, cardsPerPlayer);
       this.hands.set(player.id, hand);
       this.voidSuits.set(player.id, new Set());
       this.knownCards.set(player.id, []);
@@ -119,7 +132,10 @@ export class TressetteEngine extends BaseGameEngine {
     }
 
     this.phase = 'playing';
-    this.lastActionText = `Smazzata ${this.roundNumber} di Tressette! Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
+    const removedNote = this.removedCard
+      ? ` (tolto il ${getCardFullNameIT(this.removedCard)})`
+      : '';
+    this.lastActionText = `Smazzata ${this.roundNumber} di Tressette${removedNote}! Tocca a ${this.players[this.currentTurnIndex].nickname}.`;
     this.emitEffect('card_play', undefined, this.lastActionText);
   }
 
@@ -163,6 +179,7 @@ export class TressetteEngine extends BaseGameEngine {
     }
 
     const seen = new Set<string>(this.seenPlayedCards);
+    if (this.removedCard) seen.add(this.removedCard.id);
     for (const tc of this.tableCards) seen.add(tc.card.id);
     for (const key of this.scoreKeys) {
       for (const c of this.captured.get(key) ?? []) seen.add(c.id);
@@ -212,6 +229,7 @@ export class TressetteEngine extends BaseGameEngine {
     clone.lastTrickWinnerKey = this.lastTrickWinnerKey;
     clone.roundBreakdown = this.roundBreakdown.map((b) => ({ ...b }));
     clone.seenPlayedCards = new Set(this.seenPlayedCards);
+    clone.removedCard = this.removedCard ? { ...this.removedCard } : null;
     clone.voidSuits = new Map();
     for (const [k, s] of this.voidSuits.entries()) {
       clone.voidSuits.set(k, new Set(s));
@@ -225,15 +243,22 @@ export class TressetteEngine extends BaseGameEngine {
 
   public evaluateState(playerId: string): number {
     const myKey = this.getScoreKey(playerId, this.isTeamGame);
-    const oppKey = this.scoreKeys.find((k) => k !== myKey) ?? myKey;
     const myThirds =
       this.calculateThirds(this.captured.get(myKey) ?? []) +
       (this.lastTrickWinnerKey === myKey ? 3 : 0);
-    const oppThirds =
-      this.calculateThirds(this.captured.get(oppKey) ?? []) +
-      (this.lastTrickWinnerKey === oppKey ? 3 : 0);
+    const oppKeys = this.scoreKeys.filter((k) => k !== myKey);
+    const maxOppThirds =
+      oppKeys.length > 0
+        ? Math.max(
+            ...oppKeys.map(
+              (k) =>
+                this.calculateThirds(this.captured.get(k) ?? []) +
+                (this.lastTrickWinnerKey === k ? 3 : 0)
+            )
+          )
+        : 0;
 
-    let score = myThirds - oppThirds;
+    let score = myThirds - maxOppThirds;
     const hand = this.hands.get(playerId) ?? [];
     for (const c of hand) {
       if (c.rank === 3) score += 1.6;
@@ -242,8 +267,8 @@ export class TressetteEngine extends BaseGameEngine {
     }
 
     if (this.phase === 'round_over' || this.phase === 'game_over') {
-      if (myThirds > oppThirds) score += 15;
-      else if (oppThirds > myThirds) score -= 15;
+      if (myThirds > maxOppThirds) score += 15;
+      else if (maxOppThirds > myThirds) score -= 15;
     }
 
     return score;
@@ -415,26 +440,30 @@ export class TressetteEngine extends BaseGameEngine {
       };
     });
 
-    const [b0, b1] = this.roundBreakdown;
-    const reached =
-      b0.cumulativeScore >= this.targetScore || b1.cumulativeScore >= this.targetScore;
+    const sorted = [...this.roundBreakdown].sort(
+      (a, b) => b.cumulativeScore - a.cumulativeScore
+    );
+    const top = sorted[0];
+    const second = sorted[1];
+    const scoreSummary = this.roundBreakdown.map((b) => b.cumulativeScore).join(' - ');
+    const reached = top && top.cumulativeScore >= this.targetScore;
+    const uniqueWinner = reached && (!second || top.cumulativeScore > second.cumulativeScore);
 
-    if (reached && b0.cumulativeScore !== b1.cumulativeScore) {
-      const winner = b0.cumulativeScore > b1.cumulativeScore ? b0 : b1;
+    if (uniqueWinner) {
       this.phase = 'game_over';
       if (this.isTeamGame) {
-        const teamIdx = winner.key === 'team-0' ? 0 : 1;
+        const teamIdx = top.key === 'team-0' ? 0 : 1;
         this.winnerIds = this.players.filter((p) => p.team === teamIdx).map((p) => p.id);
         this.winnerLabel = this.getTeamLabel(teamIdx);
       } else {
-        this.winnerIds = [winner.key];
-        this.winnerLabel = winner.label;
+        this.winnerIds = [top.key];
+        this.winnerLabel = top.label;
       }
-      this.lastActionText = `Partita finita! Vince ${this.winnerLabel} (${b0.cumulativeScore} - ${b1.cumulativeScore})!`;
+      this.lastActionText = `Partita finita! Vince ${this.winnerLabel} (${scoreSummary})!`;
       this.emitEffect('game_over', this.winnerIds[0], this.lastActionText);
     } else {
       this.phase = 'round_over';
-      this.lastActionText = `Fine smazzata ${this.roundNumber}! Totale: ${b0.cumulativeScore} - ${b1.cumulativeScore}.`;
+      this.lastActionText = `Fine smazzata ${this.roundNumber}! Totale: ${scoreSummary}.`;
       this.emitEffect('round_over', undefined, this.lastActionText);
     }
   }
@@ -520,6 +549,7 @@ export class TressetteEngine extends BaseGameEngine {
         tableCards: [...this.tableCards],
         lastTrick: this.lastTrick,
         capturedCounts,
+        removedCard: this.removedCard,
         tressetteTargetScore: this.targetScore,
         tressetteLastDrawn: this.lastDrawn.length > 0 ? this.lastDrawn : undefined,
         tressetteBreakdown: this.roundBreakdown.length > 0 ? this.roundBreakdown : undefined,

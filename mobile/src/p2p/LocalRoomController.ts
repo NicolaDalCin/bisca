@@ -17,6 +17,7 @@ const BOT_PRESETS = [
   { name: 'Bot Beppe', color: '#D97706', icon: '♠' },
   { name: 'Bot Gina', color: '#059669', icon: '♦' },
   { name: 'Bot Toni', color: '#DC2626', icon: '♣' },
+  { name: 'Bot Clara', color: '#2563EB', icon: '♥' },
 ];
 
 export interface LocalRoomCallbacks {
@@ -171,13 +172,12 @@ export class LocalRoomController {
     if (this.room.status !== 'lobby') return;
 
     let maxPlayers = settings.variants.maxPlayers;
-    if (
-      (settings.gameType === 'briscola' ||
-        settings.gameType === 'scopa' ||
-        settings.gameType === 'tressette') &&
-      maxPlayers === 3
-    ) {
-      maxPlayers = 4;
+    if (settings.gameType === 'briscola5') {
+      maxPlayers = 5;
+    } else if (settings.gameType === 'scopa') {
+      if (maxPlayers !== 2 && maxPlayers !== 4) maxPlayers = 4;
+    } else {
+      if (maxPlayers === 5) maxPlayers = 4;
     }
 
     // Trim bots if maxPlayers reduced
@@ -186,7 +186,7 @@ export class LocalRoomController {
       if (botIdx >= 0) {
         this.room.players.splice(botIdx, 1);
       } else {
-        maxPlayers = this.room.players.length as 2 | 3 | 4;
+        maxPlayers = Math.min(5, Math.max(2, this.room.players.length)) as 2 | 3 | 4 | 5;
         break;
       }
     }
@@ -263,6 +263,15 @@ export class LocalRoomController {
   }
 
   public startGame(): boolean {
+    const targetPlayers = this.room.settings.variants.maxPlayers;
+    if (this.room.players.length !== targetPlayers) {
+      this.callbacks.onError(
+        'ALL',
+        `Tavolo incompleto (${this.room.players.length}/${targetPlayers}). Attendi altri giocatori o aggiungi dei Bot.`
+      );
+      return false;
+    }
+
     const countError = validatePlayerCountForGame(
       this.room.settings.gameType,
       this.room.players.length

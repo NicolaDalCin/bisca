@@ -28,7 +28,14 @@ import {
 import { QuickStartConfig, SessionMode, useP2PSession } from '../../src/p2p/useP2PSession';
 import { COLORS, RADIUS } from '../../src/theme/tokens';
 
-const VALID_GAMES: GameType[] = ['briscola', 'scopa', 'tressette', 'durak', 'bisca'];
+const VALID_GAMES: GameType[] = [
+  'briscola',
+  'briscola5',
+  'scopa',
+  'tressette',
+  'durak',
+  'bisca',
+];
 
 export default function RoomScreen() {
   const router = useRouter();
@@ -51,8 +58,12 @@ export default function RoomScreen() {
     if (!rawGame || !VALID_GAMES.includes(rawGame)) return undefined;
 
     const rawPlayers = Number(params.players);
-    const maxPlayers: 2 | 3 | 4 =
-      rawPlayers === 2 || rawPlayers === 3 || rawPlayers === 4 ? rawPlayers : 2;
+    const maxPlayers: 2 | 3 | 4 | 5 =
+      rawPlayers === 2 || rawPlayers === 3 || rawPlayers === 4 || rawPlayers === 5
+        ? rawPlayers
+        : rawGame === 'briscola5'
+          ? 5
+          : 2;
     const rawDiff = params.botDifficulty?.toString();
     const botDifficulty: BotDifficulty =
       rawDiff === 'easy' || rawDiff === 'medium' || rawDiff === 'expert' ? rawDiff : 'medium';

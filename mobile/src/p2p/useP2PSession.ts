@@ -33,7 +33,7 @@ export type P2PStatus =
 
 export interface QuickStartConfig {
   gameType: GameType;
-  maxPlayers: 2 | 3 | 4;
+  maxPlayers: 2 | 3 | 4 | 5;
   botDifficulty: BotDifficulty;
   biscaAssoDenariRule?: BiscaAssoDenariRule;
   autostart?: boolean;
