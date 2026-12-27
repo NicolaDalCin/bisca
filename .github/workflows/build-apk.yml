@@ -1,0 +1,97 @@
+name: Build Android APK
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'URL HTTPS pubblico del backend Socket.io (opzionale)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-apk:
+    name: Build Standalone Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Sync shared package into mobile
+        run: cp -r shared/src/* mobile/packages/shared/src/
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Run Expo Prebuild (Android)
+        working-directory: mobile
+        env:
+          CI: '1'
+          EXPO_NO_TELEMETRY: '1'
+          EXPO_PUBLIC_SERVER_URL: ${{ github.event.inputs.server_url || vars.EXPO_PUBLIC_SERVER_URL || '' }}
+        run: npx expo prebuild --platform android --clean
+
+      - name: Build Android Release APK
+        working-directory: mobile/android
+        env:
+          EXPO_PUBLIC_SERVER_URL: ${{ github.event.inputs.server_url || vars.EXPO_PUBLIC_SERVER_URL || '' }}
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: armeabi-v7a,arm64-v8a
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+
+      - name: Prepare APK artifact
+        run: |
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk bisca-online.apk
+          ls -lh bisca-online.apk
+
+      - name: Upload APK as GitHub Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bisca-online-apk
+          path: bisca-online.apk
+          retention-days: 30
+
+      - name: Publish rolling latest-apk GitHub Release
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk bisca-online.apk --clobber
+            gh release edit latest-apk --notes "Ultima build Android APK generata dal commit \`${GITHUB_SHA::7}\`."
+          else
+            gh release create latest-apk bisca-online.apk \
+              --title "Bisca Online — Ultimo APK Android" \
+              --notes "Ultima build Android APK generata dal commit \`${GITHUB_SHA::7}\`." \
+              --prerelease
+          fi
