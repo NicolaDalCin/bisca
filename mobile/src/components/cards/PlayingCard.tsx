@@ -21,6 +21,15 @@ const DIMENSIONS: Record<CardSize, { width: number; height: number; font: number
   lg: { width: 86, height: 165, font: 15 },
 };
 
+export type CardSpecialBadge =
+  | 'asso-high'
+  | 'asso-low'
+  | 'asso'
+  | 'settebello'
+  | 'rebello'
+  | 'denari-glow'
+  | null;
+
 interface PlayingCardProps {
   card?: Card;
   deckStyle?: DeckStyle;
@@ -31,7 +40,7 @@ interface PlayingCardProps {
   highlighted?: boolean;
   teammateHighlight?: boolean;
   dimmed?: boolean;
-  specialBadge?: 'asso-high' | 'asso-low' | 'settebello' | null;
+  specialBadge?: CardSpecialBadge;
   onPress?: () => void;
   rotated?: boolean;
   enterDelayMs?: number;
@@ -114,25 +123,46 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
 
   const isAssoHigh = specialBadge === 'asso-high';
   const isAssoLow = specialBadge === 'asso-low';
+  const isScopaAsso = specialBadge === 'asso';
+  const isReBello = specialBadge === 'rebello';
+  const isDenariGlow = specialBadge === 'denari-glow';
   const isSettebello =
     specialBadge === 'settebello' || (visualSuit === 'denari' && card.rank === 7);
+
+  const isGoldenGlow = isScopaAsso || isDenariGlow || isReBello || specialBadge === 'settebello';
 
   const borderColor = selected
     ? COLORS.goldBright
     : teammateHighlight
       ? '#38BDF8'
-      : isAssoHigh
-        ? COLORS.gold
-        : isAssoLow
-          ? COLORS.danger
-          : highlighted
-            ? COLORS.success
-            : isSettebello
-              ? COLORS.gold
-              : '#E5DEC9';
+      : isScopaAsso
+        ? '#F59E0B'
+        : isAssoHigh || isDenariGlow || isReBello || specialBadge === 'settebello'
+          ? COLORS.goldBright
+          : isAssoLow
+            ? COLORS.danger
+            : highlighted
+              ? COLORS.success
+              : isSettebello
+                ? COLORS.gold
+                : '#E5DEC9';
 
   const borderWidth =
-    selected || highlighted || teammateHighlight || isAssoHigh || isAssoLow ? 2.5 : 1.2;
+    selected || highlighted || teammateHighlight || isAssoHigh || isAssoLow || isGoldenGlow
+      ? 2.8
+      : 1.2;
+
+  const chipInfo: { label: string; bg: string; color: string } | null = isAssoHigh
+    ? { label: 'MAX', bg: COLORS.gold, color: '#1A1405' }
+    : isAssoLow
+      ? { label: 'ZERO', bg: COLORS.danger, color: '#FFF' }
+      : isScopaAsso
+        ? { label: 'ASSO!', bg: '#F59E0B', color: '#1A1405' }
+        : isReBello
+          ? { label: 'RE BELLO', bg: COLORS.goldBright, color: '#1A1405' }
+          : specialBadge === 'settebello'
+            ? { label: '7♦', bg: COLORS.goldBright, color: '#1A1405' }
+            : null;
 
   const cardBody = (
     <Animated.View
@@ -147,6 +177,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
           opacity: dimmed ? 0.42 : 1,
         },
         playable && styles.cardPlayableShadow,
+        isGoldenGlow && styles.cardGoldenGlow,
         animatedStyle,
       ]}
     >
@@ -167,21 +198,11 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
           </Text>
         </View>
 
-        {/* Bisca Asso di Denari live MAX/ZERO badge */}
-        {(isAssoHigh || isAssoLow) && size !== 'xs' && (
-          <View
-            style={[
-              styles.specialChip,
-              { backgroundColor: isAssoHigh ? COLORS.gold : COLORS.danger },
-            ]}
-          >
-            <Text
-              style={[
-                styles.specialChipText,
-                { color: isAssoHigh ? '#1A1405' : '#FFF' },
-              ]}
-            >
-              {isAssoHigh ? 'MAX' : 'ZERO'}
+        {/* Special badge chip (ASSO!, MAX/ZERO, RE BELLO, 7♦) */}
+        {chipInfo && size !== 'xs' && (
+          <View style={[styles.specialChip, { backgroundColor: chipInfo.bg }]}>
+            <Text style={[styles.specialChipText, { color: chipInfo.color }]}>
+              {chipInfo.label}
             </Text>
           </View>
         )}
@@ -224,6 +245,12 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.5,
     shadowRadius: 8,
     elevation: 9,
+  },
+  cardGoldenGlow: {
+    shadowColor: '#F59E0B',
+    shadowOpacity: 0.85,
+    shadowRadius: 12,
+    elevation: 13,
   },
   faceClip: {
     flex: 1,

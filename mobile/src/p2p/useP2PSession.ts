@@ -8,6 +8,7 @@ import {
   P2PClientMessage,
   P2PHostMessage,
   P2PSignalingEnvelope,
+  PlayerCount,
   PlayerMediaState,
   RoomPublicState,
   RoomSettings,
@@ -33,7 +34,7 @@ export type P2PStatus =
 
 export interface QuickStartConfig {
   gameType: GameType;
-  maxPlayers: 2 | 3 | 4 | 5;
+  maxPlayers: PlayerCount;
   botDifficulty: BotDifficulty;
   biscaAssoDenariRule?: BiscaAssoDenariRule;
   autostart?: boolean;

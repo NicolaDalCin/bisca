@@ -19,6 +19,7 @@ import {
   Card,
   GameType,
   ItalianSuit,
+  PlayerCount,
 } from '@bisca/shared';
 import { PlayingCard } from '../src/components/cards/PlayingCard';
 import { SuitSymbol } from '../src/components/cards/SuitSymbols';
@@ -67,7 +68,7 @@ export default function HomeScreen() {
 
   // Quick Play Offline vs Bots
   const [selectedGame, setSelectedGame] = useState<GameType>('briscola');
-  const [maxPlayers, setMaxPlayers] = useState<2 | 3 | 4 | 5>(2);
+  const [maxPlayers, setMaxPlayers] = useState<PlayerCount>(2);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('medium');
 
   // P2P Join Modal
@@ -241,6 +242,7 @@ export default function HomeScreen() {
         <View style={styles.pillRow}>
           {activeMeta.allowedCounts.map((count) => {
             const active = maxPlayers === count;
+            const compactCounts = activeMeta.allowedCounts.length > 4;
             return (
               <Pressable
                 key={count}
@@ -248,11 +250,14 @@ export default function HomeScreen() {
                 style={[styles.choicePill, active && styles.choicePillActive]}
               >
                 <Text style={[styles.choicePillText, active && styles.choicePillTextActive]}>
-                  {count}{' '}
-                  {count === 4 &&
-                  ['briscola', 'scopa', 'tressette'].includes(selectedGame)
-                    ? '(2 vs 2)'
-                    : 'giocatori'}
+                  {compactCounts
+                    ? `${count} g.`
+                    : `${count} ${
+                        count === 4 &&
+                        ['briscola', 'scopa', 'tressette'].includes(selectedGame)
+                          ? '(2 vs 2)'
+                          : 'giocatori'
+                      }`}
                 </Text>
               </Pressable>
             );

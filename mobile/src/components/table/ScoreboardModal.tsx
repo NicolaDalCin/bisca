@@ -205,6 +205,13 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
                             Re Bello {b.hasReBello ? '+1' : 'No'}
                           </Text>
                         </View>
+                        <View style={[styles.miniPill, b.napoliCount >= 3 && styles.miniPillHit]}>
+                          <Text style={styles.miniPillText}>
+                            {b.napoliCount >= 3
+                              ? `Napoli (1–${b.napoliCount}) +${b.pointsNapoli} pt`
+                              : 'Napoli No'}
+                          </Text>
+                        </View>
                         <View style={[styles.miniPill, b.pointsPrimiera > 0 && styles.miniPillHit]}>
                           <Text style={styles.miniPillText}>Primiera {b.primieraScore}</Text>
                         </View>
@@ -294,7 +301,7 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
               </>
             )}
 
-            {/* BISCA TREVIGIANA (3 VITE) STANDINGS */}
+            {/* BISCA TREVIGIANA (3 VITE + BONUS +1 SU 3+) STANDINGS */}
             {view.gameType === 'bisca' && view.specific.bisca && (
               <>
                 {[...players]
@@ -311,15 +318,20 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
                     const res = lastRound?.results[p.id];
                     const lives = view.specific.bisca?.lives[p.id] ?? 0;
                     const eliminated = lives <= 0;
-                    const hit = res && res.livesLost === 0 && !eliminated;
+                    const gainedBonus = Boolean(res && res.livesGained > 0 && !eliminated);
+                    const hit = Boolean(res && res.livesLost === 0 && !eliminated);
                     const hearts =
-                      lives > 0 ? '❤️'.repeat(lives) + '🖤'.repeat(Math.max(0, 3 - lives)) : '💀';
+                      lives <= 0
+                        ? '💀'
+                        : lives <= 5
+                          ? '❤️'.repeat(lives) + '🖤'.repeat(Math.max(0, 3 - lives))
+                          : `❤️ ×${lives}`;
                     return (
                       <View
                         key={p.id}
                         style={[
                           styles.scoreRowCard,
-                          idx === 0 && !eliminated && styles.scoreRowWinner,
+                          (gainedBonus || (idx === 0 && !eliminated)) && styles.scoreRowWinner,
                           eliminated && styles.scoreRowDanger,
                         ]}
                       >
@@ -340,14 +352,22 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
                             <Text
                               style={[
                                 styles.deltaTag,
-                                { color: hit ? COLORS.success : '#FCA5A5' },
+                                {
+                                  color: gainedBonus
+                                    ? COLORS.goldBright
+                                    : hit
+                                      ? COLORS.success
+                                      : '#FCA5A5',
+                                },
                               ]}
                             >
                               {eliminated
                                 ? 'ELIMINATO'
-                                : res.livesLost === 0
-                                  ? 'Salvo!'
-                                  : `-${res.livesLost} ${res.livesLost === 1 ? 'vita' : 'vite'}`}
+                                : gainedBonus
+                                  ? `+1 vita! (chiamata da ${res.bid} azzeccata)`
+                                  : res.livesLost === 0
+                                    ? 'Salvo!'
+                                    : `-${res.livesLost} ${res.livesLost === 1 ? 'vita' : 'vite'}`}
                             </Text>
                           </View>
                         )}

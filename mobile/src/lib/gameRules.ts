@@ -1,4 +1,4 @@
-import { GameType } from '@bisca/shared';
+import { GameType, PlayerCount } from '@bisca/shared';
 
 export interface GameMeta {
   id: GameType;
@@ -7,7 +7,7 @@ export interface GameMeta {
   subtitle: string;
   playersLabel: string;
   defaultDeckStyle: 'trevigiane';
-  allowedCounts: (2 | 3 | 4 | 5)[];
+  allowedCounts: PlayerCount[];
   rules: string[];
 }
 
@@ -47,15 +47,15 @@ export const GAMES_META: Record<GameType, GameMeta> = {
     id: 'scopa',
     title: 'Scopa',
     shortTitle: 'Scopa',
-    subtitle: 'Asso piglia tutto · 4g Scopone',
+    subtitle: 'Asso piglia tutto · Re Bello · Napoli',
     playersLabel: '2 o 4 (2v2)',
     defaultDeckStyle: 'trevigiane',
     allowedCounts: [2, 4],
     rules: [
       'Asso Piglia Tutto: raccoglie tutte le carte in tavola (su tavolo vuoto prende se stesso, senza fare Scopa).',
-      'In 2 giocatori: 3 carte a testa + 4 sul tavolo con pesca dal mazzo.',
-      'In 4 giocatori (Scopone a coppie): tutte e 40 le carte vengono date fuori subito (10 a testa).',
-      'Punti svelati alla fine: Carte (+1), Denari (+1), Settebello (+1), Re Bello / Re di Denari (+1), Primiera (+1) + Scope.',
+      'In 2 giocatori: 3 carte a testa + 4 sul tavolo; in 4 (Scopone): tutte e 40 le carte subito (10 a testa).',
+      'Napoli estesa: Asso, Due e Tre di Denari valgono +3 pt, più +1 pt per ogni Denari consecutivo successivo (fino a +10 pt).',
+      'Punti finali: Carte (+1), Denari (+1), Settebello (+1), Re Bello (+1), Napoli (+3..10), Primiera (+1) + Scope.',
     ],
   },
   tressette: {
@@ -77,16 +77,16 @@ export const GAMES_META: Record<GameType, GameMeta> = {
     id: 'bisca',
     title: 'Bisca Trevigiana',
     shortTitle: 'Bisca',
-    subtitle: '5→1 carte · 3 vite · Asso a scelta',
-    playersLabel: '2 - 4 g.',
+    subtitle: 'Fino a 8 g. · 5→1 carte · +1 vita su 3+',
+    playersLabel: '2 - 8 g.',
     defaultDeckStyle: 'trevigiane',
-    allowedCounts: [2, 3, 4],
+    allowedCounts: [2, 3, 4, 5, 6, 7, 8],
     rules: [
-      'Si parte da 5 carte a scendere (5 → 4 → 3 → 2 → 1).',
-      'Gerarchia fissa dei semi: Denari > Spade > Coppe > Bastoni (a parità di seme: Asso, 3, Re, Cavallo, Fante, 7..2).',
+      'Da 2 fino a 8 giocatori (con 8 giocatori nella mano da 5 carte sono in gioco tutte e 40 le carte!).',
+      'Si parte da 5 carte a scendere (5 → 4 → 3 → 2 → 1). Gerarchia fissa: Denari > Spade > Coppe > Bastoni.',
       'Asso di Denari: chi lo gioca decide SUL MOMENTO se farlo valere più di tutto (MAX) o meno di tutto (ZERO).',
-      'Mano da 1 carta (al buio): NON vedi la tua carta ma vedi quelle degli altri; al tuo turno toccala per scoprirla e giocare!',
-      'La somma delle chiamate deve essere diversa dalle carte date; si parte da 3 vite e si perde 1 vita per presa di scarto.',
+      'Mano da 1 carta (al buio): NON vedi la tua carta ma vedi quelle degli altri; al tuo turno toccala per scoprirla!',
+      'Tutti partono da 3 vite (-1 per presa di scarto), ma se chiami 3 o più e azzecchi guadagni +1 vita!',
     ],
   },
   durak: {

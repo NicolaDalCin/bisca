@@ -28,8 +28,10 @@ export type BotDifficulty = 'easy' | 'medium' | 'expert';
 
 export type BiscaAssoDenariRule = 'highest' | 'lowest';
 
+export type PlayerCount = 2 | 3 | 4 | 5 | 6 | 7 | 8;
+
 export interface GameVariants {
-  maxPlayers: 2 | 3 | 4 | 5;
+  maxPlayers: PlayerCount;
   briscolaBestOf?: 1 | 3;
   scopaTargetScore?: 11 | 21;
   tressetteTargetScore?: 21 | 31;
@@ -99,16 +101,31 @@ export interface ScopaTeamBreakdown {
   denariCount: number;
   hasSettebello: boolean;
   hasReBello: boolean;
+  napoliCount: number;
   primieraScore: number;
   scopeCount: number;
   pointsCards: number;
   pointsDenari: number;
   pointsSettebello: number;
   pointsReBello: number;
+  pointsNapoli: number;
   pointsPrimiera: number;
   pointsScope: number;
   totalRoundPoints: number;
   cumulativeScore: number;
+}
+
+export interface ScopaActivePlay {
+  playerId: string;
+  playedCard: Card;
+  capturedCards: Card[];
+  isDrop: boolean;
+  isSelfAce: boolean;
+  isAceSweep: boolean;
+  isScopa: boolean;
+  denariCapturedCount: number;
+  capturedSettebello: boolean;
+  capturedReBello: boolean;
 }
 
 export interface TressetteTeamBreakdown {
@@ -156,6 +173,7 @@ export interface BiscaRoundResult {
       bid: number;
       tricks: number;
       livesLost: number;
+      livesGained: number;
       livesAfter: number;
       eliminated: boolean;
     }
@@ -208,6 +226,10 @@ export interface GameSpecificView {
   scopaTableCards?: Card[];
   scopaCounts?: Record<string, number>;
   scopaTargetScore?: number;
+  /** Showcase state during trick_resolve so played card & captured Denari/Asso stay clearly visible */
+  scopaActivePlay?: ScopaActivePlay;
+  /** Short "Ultima giocata" summary updated on every Scopa turn */
+  lastScopaMoveSummary?: string;
   lastScopaCapture?: {
     playerId: string;
     playedCard: Card;

@@ -18,6 +18,9 @@ const BOT_PRESETS = [
   { name: 'Bot Gina', color: '#059669', icon: '♦' },
   { name: 'Bot Toni', color: '#DC2626', icon: '♣' },
   { name: 'Bot Clara', color: '#2563EB', icon: '♥' },
+  { name: 'Bot Nane', color: '#7C3AED', icon: '★' },
+  { name: 'Bot Piero', color: '#0D9488', icon: '♣' },
+  { name: 'Bot Rosa', color: '#DB2777', icon: '♦' },
 ];
 
 export interface LocalRoomCallbacks {
@@ -176,8 +179,10 @@ export class LocalRoomController {
       maxPlayers = 5;
     } else if (settings.gameType === 'scopa') {
       if (maxPlayers !== 2 && maxPlayers !== 4) maxPlayers = 4;
+    } else if (settings.gameType === 'bisca') {
+      if (maxPlayers < 2 || maxPlayers > 8) maxPlayers = 5;
     } else {
-      if (maxPlayers === 5) maxPlayers = 4;
+      if (maxPlayers > 4) maxPlayers = 4;
     }
 
     // Trim bots if maxPlayers reduced
@@ -186,7 +191,8 @@ export class LocalRoomController {
       if (botIdx >= 0) {
         this.room.players.splice(botIdx, 1);
       } else {
-        maxPlayers = Math.min(5, Math.max(2, this.room.players.length)) as 2 | 3 | 4 | 5;
+        const cap = settings.gameType === 'bisca' ? 8 : settings.gameType === 'briscola5' ? 5 : 4;
+        maxPlayers = Math.min(cap, Math.max(2, this.room.players.length)) as typeof maxPlayers;
         break;
       }
     }
@@ -369,12 +375,13 @@ export class LocalRoomController {
     this.thinkingBotId = bot.id;
     this.emitCurrentStateToAll();
 
+    const isScopa = this.room.settings.gameType === 'scopa';
     try {
       const action = await chooseBotActionAsync(engineRef, bot.id, difficulty, {
         iterations: difficulty === 'expert' ? 160 : undefined,
         timeBudgetMs: difficulty === 'expert' ? 520 : undefined,
-        minDelayMs: difficulty === 'expert' ? 1500 : 1450,
-        maxDelayMs: difficulty === 'expert' ? 2150 : 2000,
+        minDelayMs: isScopa ? 800 : difficulty === 'expert' ? 1500 : 1450,
+        maxDelayMs: isScopa ? 1050 : difficulty === 'expert' ? 2150 : 2000,
         shouldAbort: () => this.disposed || seq !== this.matchSeq || this.engine !== engineRef,
       });
 

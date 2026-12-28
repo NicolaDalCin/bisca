@@ -26,7 +26,7 @@ import { useVoiceAuction } from '../../hooks/useVoiceAuction';
 import { GAMES_META } from '../../lib/gameRules';
 import { COLORS, RADIUS } from '../../theme/tokens';
 import { useResponsiveLayout } from '../../theme/useResponsiveLayout';
-import { PlayingCard } from '../cards/PlayingCard';
+import { CardSpecialBadge, PlayingCard } from '../cards/PlayingCard';
 import { SuitSymbol } from '../cards/SuitSymbols';
 import { FeltBackground } from './FeltBackground';
 import { PlayerSeat } from './PlayerSeat';
@@ -60,7 +60,7 @@ interface GameTableProps {
 
 type HandSortMode = 'none' | 'suit' | 'rank';
 
-const TRICK_TILTS = ['-3deg', '2deg', '-1.5deg', '3deg', '-2deg'];
+const TRICK_TILTS = ['-3deg', '2deg', '-1.5deg', '3deg', '-2deg', '1.5deg', '-2.5deg', '2.5deg'];
 const CALL_RANKS: { rank: number; label: string }[] = [
   { rank: 1, label: 'Asso' },
   { rank: 3, label: '3' },
@@ -92,9 +92,11 @@ const DISPLAY_SUITS: ItalianSuit[] = ['denari', 'spade', 'coppe', 'bastoni'];
 
 function chunkTrickCards(cards: TrickCard[], isLandscape: boolean): TrickCard[][] {
   if (cards.length === 0) return [];
-  if (isLandscape || cards.length <= 3) return [cards];
+  if (isLandscape && cards.length <= 5) return [cards];
+  if (cards.length <= 3) return [cards];
   if (cards.length === 4) return [cards.slice(0, 2), cards.slice(2, 4)];
-  return [cards.slice(0, 3), cards.slice(3)];
+  if (cards.length <= 6) return [cards.slice(0, 3), cards.slice(3)];
+  return [cards.slice(0, 4), cards.slice(4)];
 }
 
 export const GameTable: React.FC<GameTableProps> = ({
@@ -296,7 +298,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const getSpecialBadge = (
     card: Card,
     isOnTable = false
-  ): 'asso-high' | 'asso-low' | 'settebello' | null => {
+  ): CardSpecialBadge => {
     if (view.gameType === 'bisca' && isAssoDiDenari(card) && isOnTable) {
       const choice = bisca?.currentTrickAssoChoice;
       if (choice === 'highest') return 'asso-high';
@@ -304,6 +306,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
     if (view.gameType === 'scopa' && card.suit === 'denari' && card.rank === 7) {
       return 'settebello';
+    }
+    if (view.gameType === 'scopa' && card.suit === 'denari' && card.rank === 10) {
+      return 'rebello';
     }
     return null;
   };
@@ -319,8 +324,8 @@ export const GameTable: React.FC<GameTableProps> = ({
       if (bisca.eliminatedPlayerIds.includes(p.id)) return undefined;
       const bid = bisca.bids[p.id];
       const tricks = bisca.tricksWon[p.id] ?? 0;
-      if (bid === null || bid === undefined) return 'Attesa';
-      return `Prese ${tricks}/${bid}`;
+      if (bid === null || bid === undefined) return opponents.length >= 5 ? '...' : 'Attesa';
+      return opponents.length >= 5 ? `${tricks}/${bid}` : `Prese ${tricks}/${bid}`;
     }
     if (view.gameType === 'briscola5' && briscola5) {
       if (view.phase === 'bidding') {
@@ -431,7 +436,11 @@ export const GameTable: React.FC<GameTableProps> = ({
     [trickCards, isLandscape]
   );
   const centerCardSize =
-    isShortHeight || trickCards.length >= 4 || width < 360 ? 'sm' : 'md';
+    trickCards.length >= 6
+      ? 'xs'
+      : isShortHeight || trickCards.length >= 4 || width < 360
+        ? 'sm'
+        : 'md';
   const useFanLayout = !isLandscape && handCount <= 6;
 
   const isTrickGame =
@@ -445,6 +454,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     (view.gameType === 'bisca' &&
       view.phase === 'choosing_asso' &&
       bisca?.pendingAssoChoicePlayerId === myPlayerId);
+
+  const isManyOpponents = opponents.length >= 5;
 
   return (
     <View style={styles.root}>
@@ -495,8 +506,13 @@ export const GameTable: React.FC<GameTableProps> = ({
           </View>
         </View>
 
-        {/* ALL Opponents cleanly arranged in a single Top Bar */}
-        <View style={styles.topOpponentsRow}>
+        {/* ALL Opponents cleanly arranged in Top Bar (wraps into 2 balanced compact rows for 6-8 players!) */}
+        <View
+          style={[
+            styles.topOpponentsRow,
+            isManyOpponents && styles.topOpponentsRowMulti,
+          ]}
+        >
           {opponents.map((opp) => (
             <PlayerSeat
               key={opp.id}
@@ -507,6 +523,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               eliminated={Boolean(bisca?.eliminatedPlayerIds.includes(opp.id))}
               roleBadge={getPlayerRoleBadge(opp)}
               cardCount={view.handCounts[opp.id]}
+              livesCount={view.gameType === 'bisca' ? bisca?.lives[opp.id] : undefined}
               statusText={getPlayerStatusText(opp)}
               blindCard={
                 isBlindBiscaRound ? bisca?.blindVisibleOpponentCards[opp.id] ?? null : null
@@ -514,6 +531,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               videoStream={remoteStreams[opp.id]}
               layout={opponents.length === 1 ? 'horizontal' : 'top-compact'}
               dense={opponents.length >= 4}
+              ultraDense={isManyOpponents}
             />
           ))}
         </View>
@@ -775,25 +793,150 @@ export const GameTable: React.FC<GameTableProps> = ({
               </View>
             )}
 
-          {/* Scopa / Scopone Open Table */}
-          {view.gameType === 'scopa' && (
-            <View style={styles.scopaGrid}>
-              {(view.specific.scopaTableCards?.length ?? 0) === 0 ? (
-                <View style={styles.emptyFeltPrompt}>
-                  <Text style={styles.emptyFeltText}>Tavolo libero · cala una carta</Text>
+          {/* Scopa / Scopone Open Table + Live Play Showcase + Ultima Giocata */}
+          {view.gameType === 'scopa' && (() => {
+            const activePlay = view.specific.scopaActivePlay;
+            const activeCapturedIds = new Set(
+              activePlay && !activePlay.isDrop ? activePlay.capturedCards.map((c) => c.id) : []
+            );
+            const activeActorName = activePlay
+              ? activePlay.playerId === myPlayerId
+                ? 'Tu'
+                : room.players.find((p) => p.id === activePlay.playerId)?.nickname ?? ''
+              : '';
+
+            const getScopaShowcaseBadge = (c: Card, isPlayedCard: boolean): CardSpecialBadge => {
+              if (isPlayedCard && c.rank === 1) return 'asso';
+              if (c.suit === 'denari' && c.rank === 7) return 'settebello';
+              if (c.suit === 'denari' && c.rank === 10) return 'rebello';
+              if (c.suit === 'denari') return 'denari-glow';
+              return null;
+            };
+
+            return (
+              <View style={styles.scopaArenaWrap}>
+                {/* Compact "Ultima giocata" pill updated every turn */}
+                {view.specific.lastScopaMoveSummary && (
+                  <View style={styles.scopaLastMovePill}>
+                    <Text style={styles.scopaLastMoveLabel}>Ultima giocata:</Text>
+                    <Text style={styles.scopaLastMoveText} numberOfLines={2}>
+                      {view.specific.lastScopaMoveSummary}
+                    </Text>
+                  </View>
+                )}
+
+                {/* Visible Play Showcase during trick_resolve (~1.15-1.4s) so bot & human moves are crystal clear */}
+                {activePlay && (
+                  <Animated.View
+                    entering={ZoomIn.duration(180)}
+                    exiting={FadeOut.duration(180)}
+                    pointerEvents="none"
+                    style={[
+                      styles.scopaShowcaseCard,
+                      (activePlay.playedCard.rank === 1 ||
+                        activePlay.denariCapturedCount > 0 ||
+                        activePlay.isScopa) &&
+                        styles.scopaShowcaseCardGold,
+                    ]}
+                  >
+                    <View style={styles.scopaShowcaseHeader}>
+                      <Text style={styles.scopaShowcaseActor} numberOfLines={1}>
+                        {activeActorName}{' '}
+                        {activePlay.isDrop
+                          ? 'cala'
+                          : activePlay.isSelfAce
+                            ? 'prende se stesso'
+                            : 'prende'}
+                      </Text>
+
+                      <View style={styles.scopaShowcaseTagsRow}>
+                        {activePlay.playedCard.rank === 1 && (
+                          <View style={[styles.scopaHighlightTag, styles.scopaHighlightTagAmber]}>
+                            <Text style={styles.scopaHighlightTagTextDark}>ASSO!</Text>
+                          </View>
+                        )}
+                        {!activePlay.isDrop && activePlay.capturedSettebello && (
+                          <View style={[styles.scopaHighlightTag, styles.scopaHighlightTagGold]}>
+                            <Text style={styles.scopaHighlightTagTextDark}>Settebello!</Text>
+                          </View>
+                        )}
+                        {!activePlay.isDrop && activePlay.capturedReBello && (
+                          <View style={[styles.scopaHighlightTag, styles.scopaHighlightTagGold]}>
+                            <Text style={styles.scopaHighlightTagTextDark}>Re Bello!</Text>
+                          </View>
+                        )}
+                        {!activePlay.isDrop && activePlay.denariCapturedCount > 0 && (
+                          <View style={[styles.scopaHighlightTag, styles.scopaHighlightTagGoldSoft]}>
+                            <Text style={styles.scopaHighlightTagTextGold}>
+                              +{activePlay.denariCapturedCount} Denari
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                    </View>
+
+                    <View style={styles.scopaShowcaseCardsRow}>
+                      <PlayingCard
+                        card={activePlay.playedCard}
+                        size="sm"
+                        highlighted={!activePlay.isDrop && activePlay.playedCard.suit !== 'denari' && activePlay.playedCard.rank !== 1}
+                        specialBadge={getScopaShowcaseBadge(activePlay.playedCard, true)}
+                      />
+
+                      {!activePlay.isDrop && activePlay.capturedCards.length > 0 && (
+                        <>
+                          <Ionicons name="arrow-forward" size={16} color={COLORS.goldBright} />
+                          <View style={styles.scopaShowcaseCapturedRow}>
+                            {activePlay.capturedCards.map((c) => (
+                              <PlayingCard
+                                key={c.id}
+                                card={c}
+                                size="xs"
+                                highlighted={c.suit !== 'denari'}
+                                specialBadge={getScopaShowcaseBadge(c, false)}
+                              />
+                            ))}
+                          </View>
+                        </>
+                      )}
+                    </View>
+                  </Animated.View>
+                )}
+
+                <View style={styles.scopaGrid}>
+                  {(view.specific.scopaTableCards?.length ?? 0) === 0 ? (
+                    !activePlay && (
+                      <View style={styles.emptyFeltPrompt}>
+                        <Text style={styles.emptyFeltText}>Tavolo libero · cala una carta</Text>
+                      </View>
+                    )
+                  ) : (
+                    view.specific.scopaTableCards?.map((card) => {
+                      const beingCaptured = activeCapturedIds.has(card.id);
+                      const cardBadge: CardSpecialBadge = beingCaptured
+                        ? card.suit === 'denari' && card.rank === 7
+                          ? 'settebello'
+                          : card.suit === 'denari' && card.rank === 10
+                            ? 'rebello'
+                            : card.suit === 'denari'
+                              ? 'denari-glow'
+                              : null
+                        : getSpecialBadge(card, true);
+                      return (
+                        <PlayingCard
+                          key={card.id}
+                          card={card}
+                          size="sm"
+                          highlighted={beingCaptured && card.suit !== 'denari'}
+                          specialBadge={cardBadge}
+                        />
+                      );
+                    })
+                  )}
                 </View>
-              ) : (
-                view.specific.scopaTableCards?.map((card) => (
-                  <PlayingCard
-                    key={card.id}
-                    card={card}
-                    size="sm"
-                    specialBadge={getSpecialBadge(card, true)}
-                  />
-                ))
-              )}
-            </View>
-          )}
+              </View>
+            );
+          })()}
 
           {/* Durak Attack/Defense Pairs (Carte Trevisane!) */}
           {view.gameType === 'durak' && view.specific.durak && (
@@ -1229,6 +1372,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 isMe
                 isCurrentTurn={isMyTurn}
                 eliminated={Boolean(bisca?.eliminatedPlayerIds.includes(me.id))}
+                livesCount={view.gameType === 'bisca' ? bisca?.lives[me.id] : undefined}
                 roleBadge={getPlayerRoleBadge(me)}
                 statusText={getPlayerStatusText(me)}
                 videoStream={localStream}
@@ -1351,6 +1495,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 isMe
                 isCurrentTurn={isMyTurn}
                 eliminated={Boolean(bisca?.eliminatedPlayerIds.includes(me.id))}
+                livesCount={view.gameType === 'bisca' ? bisca?.lives[me.id] : undefined}
                 roleBadge={getPlayerRoleBadge(me)}
                 statusText={getPlayerStatusText(me)}
                 videoStream={localStream}
@@ -1514,6 +1659,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingTop: 2,
     paddingBottom: 4,
+  },
+  topOpponentsRowMulti: {
+    flexWrap: 'wrap',
+    rowGap: 4,
+    columnGap: 4,
+    paddingHorizontal: 6,
+    paddingBottom: 2,
   },
   centerArena: {
     flex: 1,
@@ -1779,6 +1931,116 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 9,
     maxWidth: 46,
+  },
+  scopaArenaWrap: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  scopaLastMovePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(6, 22, 15, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    maxWidth: '96%',
+  },
+  scopaLastMoveLabel: {
+    color: COLORS.goldBright,
+    fontSize: 10.5,
+    fontWeight: '900',
+  },
+  scopaLastMoveText: {
+    color: COLORS.textPrimary,
+    fontSize: 10.5,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  scopaShowcaseCard: {
+    width: '94%',
+    maxWidth: 340,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: RADIUS.lg,
+    backgroundColor: 'rgba(6, 22, 15, 0.88)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.20)',
+    alignItems: 'center',
+    gap: 7,
+    shadowColor: '#000',
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+    elevation: 10,
+  },
+  scopaShowcaseCardGold: {
+    borderColor: '#F59E0B',
+    backgroundColor: 'rgba(24, 24, 10, 0.90)',
+  },
+  scopaShowcaseHeader: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  scopaShowcaseActor: {
+    color: COLORS.textPrimary,
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  scopaShowcaseTagsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  scopaHighlightTag: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: RADIUS.full,
+  },
+  scopaHighlightTagAmber: {
+    backgroundColor: '#F59E0B',
+  },
+  scopaHighlightTagGold: {
+    backgroundColor: COLORS.goldBright,
+  },
+  scopaHighlightTagGoldSoft: {
+    backgroundColor: 'rgba(227, 182, 91, 0.24)',
+    borderWidth: 1,
+    borderColor: COLORS.gold,
+  },
+  scopaHighlightTagTextDark: {
+    color: '#1A1405',
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  scopaHighlightTagTextGold: {
+    color: COLORS.goldBright,
+    fontSize: 9.5,
+    fontWeight: '900',
+  },
+  scopaShowcaseCardsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  scopaShowcaseCapturedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 4,
+    maxWidth: 190,
   },
   scopaGrid: {
     flexDirection: 'row',

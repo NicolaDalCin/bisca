@@ -4,6 +4,7 @@ import {
   GameClientView,
   GameVariants,
   Player,
+  ScopaActivePlay,
   ScopaTeamBreakdown,
 } from '../types';
 import { createDeck, getCardFullNameIT, ITALIAN_SUITS, shuffleDeck } from '../deck';
@@ -43,6 +44,8 @@ export class ScopaEngine extends BaseGameEngine {
     capturedCards: Card[];
     isScopa: boolean;
   };
+  private pendingPlay?: ScopaActivePlay;
+  private lastScopaMoveSummary?: string;
   private pendingChoice?: {
     playerId: string;
     playedCard: Card;
@@ -84,6 +87,8 @@ export class ScopaEngine extends BaseGameEngine {
     this.scopeCounts.clear();
     this.lastCapturerKey = null;
     this.lastCapture = undefined;
+    this.pendingPlay = undefined;
+    this.lastScopaMoveSummary = undefined;
     this.pendingChoice = undefined;
     this.roundBreakdown = [];
     this.winnerIds = [];
@@ -130,6 +135,24 @@ export class ScopaEngine extends BaseGameEngine {
     for (const player of this.players) {
       this.hands.set(player.id, this.deck.splice(0, 3));
     }
+  }
+
+  /**
+   * Napoli estesa: richiede Asso (1), Due (2) e Tre (3) di Denari (+3 pt di base),
+   * più +1 pt per ogni Denari consecutivo successivo (4, 5, ..., fino a 10).
+   */
+  public computeNapoli(cards: Card[]): number {
+    const denariRanks = new Set(
+      cards.filter((c) => c.suit === 'denari').map((c) => c.rank)
+    );
+    if (!denariRanks.has(1) || !denariRanks.has(2) || !denariRanks.has(3)) {
+      return 0;
+    }
+    let run = 3;
+    while (run < 10 && denariRanks.has(run + 1)) {
+      run += 1;
+    }
+    return run;
   }
 
   public findCaptureOptions(playedCard: Card, table: Card[]): Card[][] {
@@ -187,6 +210,7 @@ export class ScopaEngine extends BaseGameEngine {
     const seen = new Set<string>(this.seenPlayedCards);
     for (const c of this.tableCards) seen.add(c.id);
     if (this.pendingChoice) seen.add(this.pendingChoice.playedCard.id);
+    if (this.pendingPlay) seen.add(this.pendingPlay.playedCard.id);
     for (const key of this.scoreKeys) {
       for (const c of this.captured.get(key) ?? []) seen.add(c.id);
     }
@@ -234,6 +258,14 @@ export class ScopaEngine extends BaseGameEngine {
           isScopa: this.lastCapture.isScopa,
         }
       : undefined;
+    clone.pendingPlay = this.pendingPlay
+      ? {
+          ...this.pendingPlay,
+          playedCard: { ...this.pendingPlay.playedCard },
+          capturedCards: this.pendingPlay.capturedCards.map((c) => ({ ...c })),
+        }
+      : undefined;
+    clone.lastScopaMoveSummary = this.lastScopaMoveSummary;
     clone.pendingChoice = this.pendingChoice
       ? {
           playerId: this.pendingChoice.playerId,
@@ -258,16 +290,19 @@ export class ScopaEngine extends BaseGameEngine {
     const oppSette = oppPile.some((c) => c.suit === 'denari' && c.rank === 7) ? 1 : 0;
     const myReBello = myPile.some((c) => c.suit === 'denari' && c.rank === 10) ? 1 : 0;
     const oppReBello = oppPile.some((c) => c.suit === 'denari' && c.rank === 10) ? 1 : 0;
+    const myNapoli = this.computeNapoli(myPile);
+    const oppNapoli = this.computeNapoli(oppPile);
     const myPrim = this.computePrimiera(myPile);
     const oppPrim = this.computePrimiera(oppPile);
     const myScope = this.scopeCounts.get(myKey) ?? 0;
     const oppScope = this.scopeCounts.get(oppKey) ?? 0;
 
-    // Dense fractional proxy + exact scope, settebello & Re Bello weighting
+    // Dense fractional proxy + exact scope, settebello, Re Bello & Napoli estesa weighting
     let score =
       (myScope - oppScope) * 18 +
       (mySette - oppSette) * 16 +
-      (myReBello - oppReBello) * 16;
+      (myReBello - oppReBello) * 16 +
+      (myNapoli - oppNapoli) * 14;
     score += (myPile.length - oppPile.length) * 1.4;
     score += (myDenari - oppDenari) * 3.2;
     score += (myPrim - oppPrim) * 0.25;
@@ -314,10 +349,7 @@ export class ScopaEngine extends BaseGameEngine {
       }
       const playedCard = this.pendingChoice.playedCard;
       this.pendingChoice = undefined;
-      this.phase = 'playing';
-      this.executeCapture(playerId, playedCard, chosen);
-      this.advanceTurnOrDeal();
-      return { ok: true };
+      return this.stageCapturePlay(playerId, playedCard, chosen);
     }
 
     if (action.type !== 'PLAY_CARD') {
@@ -325,7 +357,7 @@ export class ScopaEngine extends BaseGameEngine {
     }
 
     if (this.phase !== 'playing') {
-      return { ok: false, error: 'Attendi la risoluzione della scelta.' };
+      return { ok: false, error: 'Attendi la risoluzione della giocata.' };
     }
 
     const currentPlayer = this.players[this.currentTurnIndex];
@@ -343,18 +375,11 @@ export class ScopaEngine extends BaseGameEngine {
     const options = this.findCaptureOptions(card, this.tableCards);
 
     if (options.length === 0) {
-      this.tableCards.push(card);
-      this.lastCapture = undefined;
-      this.lastActionText = `${currentPlayer.nickname} cala ${getCardFullNameIT(card)}.`;
-      this.emitEffect('card_play', playerId);
-      this.advanceTurnOrDeal();
-      return { ok: true };
+      return this.stageDropPlay(playerId, card);
     }
 
     if (options.length === 1) {
-      this.executeCapture(playerId, card, options[0]);
-      this.advanceTurnOrDeal();
-      return { ok: true };
+      return this.stageCapturePlay(playerId, card, options[0]);
     }
 
     this.pendingChoice = {
@@ -369,16 +394,35 @@ export class ScopaEngine extends BaseGameEngine {
     return { ok: true };
   }
 
-  private executeCapture(playerId: string, playedCard: Card, capturedCards: Card[]): void {
-    const captureIds = new Set(capturedCards.map((c) => c.id));
-    this.tableCards = this.tableCards.filter((c) => !captureIds.has(c.id));
+  private stageDropPlay(playerId: string, card: Card): EngineActionResult {
+    const actorName = this.getPlayerName(playerId);
+    this.pendingPlay = {
+      playerId,
+      playedCard: card,
+      capturedCards: [],
+      isDrop: true,
+      isSelfAce: false,
+      isAceSweep: false,
+      isScopa: false,
+      denariCapturedCount: 0,
+      capturedSettebello: false,
+      capturedReBello: false,
+    };
+    this.lastCapture = undefined;
+    this.phase = 'trick_resolve';
+    this.lastScopaMoveSummary = `${actorName} ha giocato ${getCardFullNameIT(card)} (in tavola)`;
+    this.lastActionText = `${actorName} cala ${getCardFullNameIT(card)}.`;
+    this.emitEffect('card_play', playerId);
+    return { ok: true, scheduleResolveMs: 1150 };
+  }
 
-    const scoreKey = this.getScoreKey(playerId, this.isTeamGame);
-    const pile = this.captured.get(scoreKey) ?? [];
-    pile.push(playedCard, ...capturedCards);
-    this.captured.set(scoreKey, pile);
-    this.lastCapturerKey = scoreKey;
-
+  private stageCapturePlay(
+    playerId: string,
+    playedCard: Card,
+    capturedCards: Card[]
+  ): EngineActionResult {
+    const actorName = this.getPlayerName(playerId);
+    const remainingTableCount = this.tableCards.length - capturedCards.length;
     const isVeryLastCardOfRound =
       this.deck.length === 0 &&
       this.players.every((p) => (this.hands.get(p.id)?.length ?? 0) === 0);
@@ -386,43 +430,97 @@ export class ScopaEngine extends BaseGameEngine {
     // Asso piglia tutto:
     // - su tavolo vuoto: l'Asso prende se stesso (non resta sul tavolo e NON è Scopa)
     // - con carte miste sul tavolo: raccoglie tutto senza fare Scopa gratuita (Scopa solo su singolo Asso)
-    const selfAceCapture = playedCard.rank === 1 && capturedCards.length === 0;
-    const sweptByAce =
+    const isSelfAce = playedCard.rank === 1 && capturedCards.length === 0;
+    const isAceSweep =
       playedCard.rank === 1 &&
       capturedCards.length > 0 &&
       !(capturedCards.length === 1 && capturedCards[0].rank === 1);
 
     const isScopa =
-      this.tableCards.length === 0 &&
+      remainingTableCount === 0 &&
       capturedCards.length > 0 &&
       !isVeryLastCardOfRound &&
-      !sweptByAce &&
-      !selfAceCapture;
-    if (isScopa) {
-      this.scopeCounts.set(scoreKey, (this.scopeCounts.get(scoreKey) ?? 0) + 1);
-    }
+      !isAceSweep &&
+      !isSelfAce;
 
+    const allWonCards = [playedCard, ...capturedCards];
+    const denariCapturedCount = allWonCards.filter((c) => c.suit === 'denari').length;
+    const capturedSettebello = allWonCards.some((c) => c.suit === 'denari' && c.rank === 7);
+    const capturedReBello = allWonCards.some((c) => c.suit === 'denari' && c.rank === 10);
+
+    this.pendingPlay = {
+      playerId,
+      playedCard,
+      capturedCards,
+      isDrop: false,
+      isSelfAce,
+      isAceSweep,
+      isScopa,
+      denariCapturedCount,
+      capturedSettebello,
+      capturedReBello,
+    };
     this.lastCapture = {
       playerId,
       playedCard,
       capturedCards,
       isScopa,
     };
+    this.phase = 'trick_resolve';
 
     const capturedNames = capturedCards.map(getCardFullNameIT).join(' + ');
     if (isScopa) {
-      this.lastActionText = `SCOPA! ${this.getPlayerName(playerId)} prende ${capturedNames} con ${getCardFullNameIT(playedCard)}!`;
-      this.emitEffect('scopa', playerId, `SCOPA di ${this.getPlayerName(playerId)}!`);
-    } else if (selfAceCapture) {
-      this.lastActionText = `${this.getPlayerName(playerId)} gioca ${getCardFullNameIT(playedCard)} su tavolo vuoto: l'Asso prende se stesso.`;
+      this.lastScopaMoveSummary = `${actorName} ha giocato ${getCardFullNameIT(playedCard)} e ha fatto SCOPA su ${capturedNames}!`;
+      this.lastActionText = `SCOPA! ${actorName} prende ${capturedNames} con ${getCardFullNameIT(playedCard)}!`;
+      this.emitEffect('scopa', playerId, `SCOPA di ${actorName}!`);
+    } else if (isSelfAce) {
+      this.lastScopaMoveSummary = `${actorName} ha giocato ${getCardFullNameIT(playedCard)} su tavolo vuoto (prende se stesso)`;
+      this.lastActionText = `${actorName} gioca ${getCardFullNameIT(playedCard)} su tavolo vuoto: l'Asso prende se stesso.`;
       this.emitEffect('trick_win', playerId);
-    } else if (sweptByAce) {
-      this.lastActionText = `ASSO PIGLIA TUTTO! ${this.getPlayerName(playerId)} raccoglie tutto il tavolo con ${getCardFullNameIT(playedCard)}!`;
+    } else if (isAceSweep) {
+      this.lastScopaMoveSummary = `${actorName} ha giocato ${getCardFullNameIT(playedCard)} (Asso piglia tutto: ${capturedNames})`;
+      this.lastActionText = `ASSO PIGLIA TUTTO! ${actorName} raccoglie tutto il tavolo con ${getCardFullNameIT(playedCard)}!`;
       this.emitEffect('trick_win', playerId);
     } else {
-      this.lastActionText = `${this.getPlayerName(playerId)} prende ${capturedNames} con ${getCardFullNameIT(playedCard)}.`;
+      this.lastScopaMoveSummary = `${actorName} ha giocato ${getCardFullNameIT(playedCard)} e ha preso ${capturedNames}`;
+      this.lastActionText = `${actorName} prende ${capturedNames} con ${getCardFullNameIT(playedCard)}.`;
       this.emitEffect('trick_win', playerId);
     }
+
+    const highlightPause =
+      isScopa || playedCard.rank === 1 || denariCapturedCount > 0 ? 1400 : 1200;
+    return { ok: true, scheduleResolveMs: highlightPause };
+  }
+
+  public resolvePendingTransition(): boolean {
+    if (this.phase !== 'trick_resolve' || !this.pendingPlay) {
+      return false;
+    }
+
+    const play = this.pendingPlay;
+    this.pendingPlay = undefined;
+    this.phase = 'playing';
+
+    if (play.isDrop) {
+      this.tableCards.push(play.playedCard);
+      this.lastCapture = undefined;
+    } else {
+      const captureIds = new Set(play.capturedCards.map((c) => c.id));
+      this.tableCards = this.tableCards.filter((c) => !captureIds.has(c.id));
+
+      const scoreKey = this.getScoreKey(play.playerId, this.isTeamGame);
+      const pile = this.captured.get(scoreKey) ?? [];
+      pile.push(play.playedCard, ...play.capturedCards);
+      this.captured.set(scoreKey, pile);
+      this.lastCapturerKey = scoreKey;
+
+      if (play.isScopa) {
+        this.scopeCounts.set(scoreKey, (this.scopeCounts.get(scoreKey) ?? 0) + 1);
+      }
+    }
+
+    this.advanceTurnOrDeal();
+    return true;
   }
 
   private advanceTurnOrDeal(): void {
@@ -474,6 +572,9 @@ export class ScopaEngine extends BaseGameEngine {
     const reBello0 = pile0.some((c) => c.suit === 'denari' && c.rank === 10);
     const reBello1 = pile1.some((c) => c.suit === 'denari' && c.rank === 10);
 
+    const napoli0 = this.computeNapoli(pile0);
+    const napoli1 = this.computeNapoli(pile1);
+
     const primiera0 = this.computePrimiera(pile0);
     const primiera1 = this.computePrimiera(pile1);
 
@@ -488,11 +589,15 @@ export class ScopaEngine extends BaseGameEngine {
     const ptsSette1 = settebello1 ? 1 : 0;
     const ptsReBello0 = reBello0 ? 1 : 0;
     const ptsReBello1 = reBello1 ? 1 : 0;
+    const ptsNapoli0 = napoli0;
+    const ptsNapoli1 = napoli1;
     const ptsPrim0 = primiera0 > primiera1 ? 1 : 0;
     const ptsPrim1 = primiera1 > primiera0 ? 1 : 0;
 
-    const roundPts0 = ptsCards0 + ptsDenari0 + ptsSette0 + ptsReBello0 + ptsPrim0 + scope0;
-    const roundPts1 = ptsCards1 + ptsDenari1 + ptsSette1 + ptsReBello1 + ptsPrim1 + scope1;
+    const roundPts0 =
+      ptsCards0 + ptsDenari0 + ptsSette0 + ptsReBello0 + ptsNapoli0 + ptsPrim0 + scope0;
+    const roundPts1 =
+      ptsCards1 + ptsDenari1 + ptsSette1 + ptsReBello1 + ptsNapoli1 + ptsPrim1 + scope1;
 
     const newTotal0 = (this.cumulativeScores.get(k0) ?? 0) + roundPts0;
     const newTotal1 = (this.cumulativeScores.get(k1) ?? 0) + roundPts1;
@@ -507,12 +612,14 @@ export class ScopaEngine extends BaseGameEngine {
         denariCount: denari0,
         hasSettebello: settebello0,
         hasReBello: reBello0,
+        napoliCount: napoli0,
         primieraScore: primiera0,
         scopeCount: scope0,
         pointsCards: ptsCards0,
         pointsDenari: ptsDenari0,
         pointsSettebello: ptsSette0,
         pointsReBello: ptsReBello0,
+        pointsNapoli: ptsNapoli0,
         pointsPrimiera: ptsPrim0,
         pointsScope: scope0,
         totalRoundPoints: roundPts0,
@@ -525,12 +632,14 @@ export class ScopaEngine extends BaseGameEngine {
         denariCount: denari1,
         hasSettebello: settebello1,
         hasReBello: reBello1,
+        napoliCount: napoli1,
         primieraScore: primiera1,
         scopeCount: scope1,
         pointsCards: ptsCards1,
         pointsDenari: ptsDenari1,
         pointsSettebello: ptsSette1,
         pointsReBello: ptsReBello1,
+        pointsNapoli: ptsNapoli1,
         pointsPrimiera: ptsPrim1,
         pointsScope: scope1,
         totalRoundPoints: roundPts1,
@@ -567,6 +676,7 @@ export class ScopaEngine extends BaseGameEngine {
         const score = opt.reduce((s, c) => {
           let val = 1;
           if (c.suit === 'denari') val += 4;
+          if (c.suit === 'denari' && (c.rank === 1 || c.rank === 2 || c.rank === 3)) val += 14;
           if (c.suit === 'denari' && c.rank === 7) val += 20;
           if (c.suit === 'denari' && c.rank === 10) val += 20;
           if (c.rank === 7) val += 5;
@@ -605,8 +715,10 @@ export class ScopaEngine extends BaseGameEngine {
           if (scoresScopa) optH += 100;
           if (opt.some((c) => c.suit === 'denari' && c.rank === 7)) optH += 55;
           if (opt.some((c) => c.suit === 'denari' && c.rank === 10)) optH += 55;
+          if (opt.some((c) => c.suit === 'denari' && c.rank <= 3)) optH += 24;
           if (card.suit === 'denari' && card.rank === 7) optH += 45;
           if (card.suit === 'denari' && card.rank === 10) optH += 45;
+          if (card.suit === 'denari' && card.rank <= 3) optH += 22;
           if (card.suit === 'denari') optH += 7;
           if (card.rank === 7) optH += 6;
           optH += opt.filter((c) => c.suit === 'denari').length * 7;
@@ -622,6 +734,7 @@ export class ScopaEngine extends BaseGameEngine {
         h = -card.rank;
         if (card.suit === 'denari' && card.rank === 7) h -= 45;
         if (card.suit === 'denari' && card.rank === 10) h -= 45;
+        if (card.suit === 'denari' && card.rank <= 3) h -= 22;
         if (card.suit === 'denari') h -= 12;
         if (card.rank === 7) h -= 18;
         if (nextSum <= 10) h -= 14;
@@ -642,7 +755,9 @@ export class ScopaEngine extends BaseGameEngine {
         ? this.players[this.currentTurnIndex]?.id ?? null
         : this.phase === 'choosing_capture'
           ? this.pendingChoice?.playerId ?? null
-          : null;
+          : this.phase === 'trick_resolve'
+            ? this.pendingPlay?.playerId ?? null
+            : null;
 
     const handCounts: Record<string, number> = {};
     for (const p of this.players) {
@@ -683,6 +798,14 @@ export class ScopaEngine extends BaseGameEngine {
         capturedCounts,
         scopaCounts,
         scopaTargetScore: this.targetScore,
+        scopaActivePlay: this.pendingPlay
+          ? {
+              ...this.pendingPlay,
+              playedCard: { ...this.pendingPlay.playedCard },
+              capturedCards: this.pendingPlay.capturedCards.map((c) => ({ ...c })),
+            }
+          : undefined,
+        lastScopaMoveSummary: this.lastScopaMoveSummary,
         lastScopaCapture: this.lastCapture,
         pendingCaptureChoices:
           this.pendingChoice && this.pendingChoice.playerId === playerId

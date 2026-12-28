@@ -51,6 +51,12 @@ export function validatePlayerCountForGame(gameType: GameType, count: number): s
     }
     return null;
   }
+  if (gameType === 'bisca') {
+    if (count < 2 || count > 8) {
+      return 'Bisca richiede da 2 a 8 giocatori.';
+    }
+    return null;
+  }
   if (count < 2 || count > 4) {
     return `${gameType.charAt(0).toUpperCase() + gameType.slice(1)} richiede da 2 a 4 giocatori.`;
   }

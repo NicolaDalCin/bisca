@@ -22,6 +22,8 @@ interface PlayerSeatProps {
   eliminated?: boolean;
   roleBadge?: string | null;
   cardCount?: number;
+  /** Bisca live lives count (e.g. 3, or 4 after +1 bonus) */
+  livesCount?: number;
   /** Public non-point status only (e.g., Bisca "Prese 1/2", Briscola a 5 "Chiama 68" / "Passato", Durak "Salvo"). */
   statusText?: string;
   /** On Bisca 1-card blind round, displays this opponent's visible Trevisane card! */
@@ -29,6 +31,7 @@ interface PlayerSeatProps {
   videoStream?: any | null;
   layout?: 'horizontal' | 'top-compact';
   dense?: boolean;
+  ultraDense?: boolean;
 }
 
 function getBotBadgeColor(diff?: BotDifficulty): string {
@@ -46,15 +49,17 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
   eliminated = false,
   roleBadge,
   cardCount,
+  livesCount,
   statusText,
   blindCard,
   videoStream,
   layout = 'horizontal',
   dense = false,
+  ultraDense = false,
 }) => {
   const showVideo = Boolean(NativeRTCView && videoStream && player.mediaState.videoEnabled);
   const isTopCompact = layout === 'top-compact';
-  const avatarSize = isTopCompact ? (dense ? 34 : 38) : 40;
+  const avatarSize = isTopCompact ? (ultraDense ? 26 : dense ? 34 : 38) : 40;
   const speakingActive = player.mediaState.audioEnabled && player.connected;
   const botDiff = player.isBot ? player.botDifficulty ?? 'medium' : undefined;
 
@@ -108,48 +113,56 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
           mirror={isMe}
         />
       ) : (
-        <Text style={[styles.avatarIcon, dense && { fontSize: 14 }]}>
+        <Text
+          style={[
+            styles.avatarIcon,
+            dense && { fontSize: 14 },
+            ultraDense && { fontSize: 11.5 },
+          ]}
+        >
           {player.avatarIcon || player.nickname[0]?.toUpperCase() || '?'}
         </Text>
       )}
 
-      {!player.isBot ? (
-        <View
-          style={[
-            styles.cornerBadge,
-            {
-              backgroundColor: player.mediaState.audioEnabled
-                ? COLORS.success
-                : 'rgba(6, 17, 12, 0.88)',
-            },
-          ]}
-        >
-          <Ionicons
-            name={player.mediaState.audioEnabled ? 'mic' : 'mic-off'}
-            size={8.5}
-            color={player.mediaState.audioEnabled ? '#042214' : COLORS.textMuted}
-          />
-        </View>
-      ) : (
-        <View
-          style={[
-            styles.cornerBadge,
-            { backgroundColor: getBotBadgeColor(botDiff) },
-          ]}
-        >
-          <Ionicons name="hardware-chip" size={8.5} color="#0A140F" />
-        </View>
-      )}
+      {!ultraDense &&
+        (!player.isBot ? (
+          <View
+            style={[
+              styles.cornerBadge,
+              {
+                backgroundColor: player.mediaState.audioEnabled
+                  ? COLORS.success
+                  : 'rgba(6, 17, 12, 0.88)',
+              },
+            ]}
+          >
+            <Ionicons
+              name={player.mediaState.audioEnabled ? 'mic' : 'mic-off'}
+              size={8.5}
+              color={player.mediaState.audioEnabled ? '#042214' : COLORS.textMuted}
+            />
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.cornerBadge,
+              { backgroundColor: getBotBadgeColor(botDiff) },
+            ]}
+          >
+            <Ionicons name="hardware-chip" size={8.5} color="#0A140F" />
+          </View>
+        ))}
     </View>
   );
 
   if (isTopCompact) {
     return (
-      <View style={styles.topSlotWrap}>
+      <View style={[styles.topSlotWrap, ultraDense && styles.topSlotWrapUltra]}>
         <View
           style={[
             styles.topTile,
             dense && styles.topTileDense,
+            ultraDense && styles.topTileUltra,
             isTeammate && styles.teammateActive,
             isCurrentTurn && styles.turnActive,
             ((!player.connected && !player.isBot) || eliminated) && styles.disconnected,
@@ -164,19 +177,31 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
           {avatarNode}
 
           <View style={styles.vertNameRow}>
-            <Text style={[styles.vertNickname, dense && { fontSize: 10 }]} numberOfLines={1}>
+            <Text
+              style={[
+                styles.vertNickname,
+                dense && { fontSize: 10 },
+                ultraDense && { fontSize: 9 },
+              ]}
+              numberOfLines={1}
+            >
               {player.nickname}
             </Text>
           </View>
 
           <View style={styles.vertMetaRow}>
-            {cardCount !== undefined && !isMe && !eliminated && (
+            {livesCount !== undefined && !eliminated && (
+              <Text style={[styles.livesMini, ultraDense && { fontSize: 8.5 }]}>
+                ❤️{livesCount}
+              </Text>
+            )}
+            {cardCount !== undefined && !isMe && !eliminated && !ultraDense && (
               <View style={styles.cardCountPill}>
                 <Ionicons name="albums-outline" size={8.5} color={COLORS.textSecondary} />
                 <Text style={styles.cardCountText}>{cardCount}</Text>
               </View>
             )}
-            {botDiff && (
+            {botDiff && !ultraDense && (
               <Text style={[styles.botDiffMini, { color: getBotBadgeColor(botDiff) }]}>
                 {BOT_DIFFICULTY_LABELS[botDiff].shortLabel}
               </Text>
@@ -188,7 +213,10 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
           ) : (
             <>
               {statusText ? (
-                <Text style={styles.statusMini} numberOfLines={1}>
+                <Text
+                  style={[styles.statusMini, ultraDense && { fontSize: 8.5 }]}
+                  numberOfLines={1}
+                >
                   {statusText}
                 </Text>
               ) : null}
@@ -198,8 +226,11 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
                   <Text style={styles.thinkingText}>...</Text>
                 </Animated.View>
               ) : roleBadge ? (
-                <View style={styles.rolePill}>
-                  <Text style={styles.roleText} numberOfLines={1}>
+                <View style={[styles.rolePill, ultraDense && styles.rolePillUltra]}>
+                  <Text
+                    style={[styles.roleText, ultraDense && { fontSize: 7.5 }]}
+                    numberOfLines={1}
+                  >
                     {roleBadge}
                   </Text>
                 </View>
@@ -246,6 +277,11 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
           </View>
 
           <View style={styles.metaRow}>
+            {livesCount !== undefined && !eliminated && (
+              <Text style={styles.livesInline}>
+                {livesCount <= 5 ? '❤️'.repeat(livesCount) : `❤️×${livesCount}`}
+              </Text>
+            )}
             {cardCount !== undefined && !isMe && !eliminated && (
               <View style={styles.cardCountPill}>
                 <Ionicons name="albums-outline" size={9} color={COLORS.textSecondary} />
@@ -293,6 +329,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
+  topSlotWrapUltra: {
+    flex: 0,
+    width: '23.5%',
+    maxWidth: 92,
+    minWidth: 68,
+    gap: 2,
+  },
   horizontalSlotWrap: {
     alignItems: 'center',
     gap: 5,
@@ -310,7 +353,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(6, 22, 15, 0.76)',
     borderWidth: 1.2,
     borderColor: 'rgba(255, 255, 255, 0.14)',
-    maxWidth: 225,
+    maxWidth: 235,
   },
   topTile: {
     width: '100%',
@@ -327,6 +370,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
     paddingVertical: 5,
     gap: 2,
+  },
+  topTileUltra: {
+    paddingHorizontal: 3,
+    paddingVertical: 3.5,
+    borderRadius: RADIUS.md,
+    gap: 1.5,
+  },
+  livesMini: {
+    color: '#FCA5A5',
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  livesInline: {
+    color: '#FCA5A5',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  rolePillUltra: {
+    paddingHorizontal: 4,
+    paddingVertical: 1,
   },
   teammateActive: {
     borderColor: '#38BDF8',

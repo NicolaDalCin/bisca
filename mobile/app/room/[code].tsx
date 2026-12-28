@@ -15,6 +15,7 @@ import {
   BotDifficulty,
   DeckStyle,
   GameType,
+  PlayerCount,
 } from '@bisca/shared';
 import { RoomLobby } from '../../src/components/lobby/RoomLobby';
 import { GameTable } from '../../src/components/table/GameTable';
@@ -58,9 +59,9 @@ export default function RoomScreen() {
     if (!rawGame || !VALID_GAMES.includes(rawGame)) return undefined;
 
     const rawPlayers = Number(params.players);
-    const maxPlayers: 2 | 3 | 4 | 5 =
-      rawPlayers === 2 || rawPlayers === 3 || rawPlayers === 4 || rawPlayers === 5
-        ? rawPlayers
+    const maxPlayers: PlayerCount =
+      Number.isInteger(rawPlayers) && rawPlayers >= 2 && rawPlayers <= 8
+        ? (rawPlayers as PlayerCount)
         : rawGame === 'briscola5'
           ? 5
           : 2;

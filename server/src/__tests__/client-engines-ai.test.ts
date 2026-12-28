@@ -365,9 +365,13 @@ describe('3-Tier Bot AI (easy / medium / expert ISMCTS) across all 5 games', () 
     while (
       engine.getPhase() !== 'round_over' &&
       engine.getPhase() !== 'game_over' &&
-      safety < 200
+      safety < 260
     ) {
       safety++;
+      if (engine.getPhase() === 'trick_resolve') {
+        engine.resolvePendingTransition();
+        continue;
+      }
       const turnId = engine.getClientView('p1').currentTurnPlayerId!;
       const diff = turnId === 'p1' ? 'expert' : 'easy';
       const act = chooseBotActionSync(engine, turnId, diff, {
@@ -491,10 +495,18 @@ describe('3-Tier Bot AI (easy / medium / expert ISMCTS) across all 5 games', () 
 });
 
 describe('Authentic Italian Rules: 3p Briscola, 3p Tressette, 4p Scopone, Scopa Asso Piglia Tutto, Briscola a 5 & Voice Auction', () => {
-  it('Scopa Asso Piglia Tutto, Ace on empty table, Re Bello (+1) & clearing Scopa effect', () => {
+  it('Scopa Asso Piglia Tutto, Ace on empty table, Re Bello (+1), Napoli estesa & showcase pause', () => {
     const players = makePlayers(2);
     const engine = new ScopaEngine(players, { maxPlayers: 2, scopaTargetScore: 11 });
     engine.start();
+
+    // 0. Napoli estesa unit checks: 1-2-3 = 3, 1-2-3-4-5 = 5, 1..10 = 10, gap 1-2-4 = 0
+    const mkDen = (ranks: number[]) =>
+      ranks.map((r) => ({ id: `denari-${r}`, suit: 'denari' as const, rank: r, deck: 'italian40' as const }));
+    expect(engine.computeNapoli(mkDen([1, 2, 3]))).toBe(3);
+    expect(engine.computeNapoli(mkDen([1, 2, 3, 4, 5]))).toBe(5);
+    expect(engine.computeNapoli(mkDen([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))).toBe(10);
+    expect(engine.computeNapoli(mkDen([1, 2, 4, 5]))).toBe(0);
 
     // 1. Ace sweeps entire non-empty table
     const table = [
@@ -514,81 +526,231 @@ describe('Authentic Italian Rules: 3p Briscola, 3p Tressette, 4p Scopone, Scopa 
       engine.findCaptureOptions({ id: 'spade-1', suit: 'spade', rank: 1, deck: 'italian40' }, [])
     ).toEqual([[]]);
 
-    // End-to-end test on 4p Scopone (starts with EMPTY table!):
+    // End-to-end test on 4p Scopone (starts with EMPTY table!) verifying showcase pause, Ace empty-table, Scopa reset, Re Bello & Napoli (1-4 = +4 pt)!
     const p4 = makePlayers(4);
     p4.forEach((p, idx) => (p.team = (idx % 2) as 0 | 1));
-    const scopone = new ScopaEngine(p4, { maxPlayers: 4, scopaTargetScore: 11 });
+    const scopone = new ScopaEngine(p4, { maxPlayers: 4, scopaTargetScore: 21 });
     scopone.start();
     const firstTurn = scopone.getClientView('p1').currentTurnPlayerId!;
     const riggedEmpty = scopone.cloneWithDeterminization(firstTurn, {
       hands: {
         p1: [
-          { id: 'spade-1', suit: 'spade', rank: 1, deck: 'italian40' },
+          { id: 'denari-1', suit: 'denari', rank: 1, deck: 'italian40' },
           { id: 'coppe-5', suit: 'coppe', rank: 5, deck: 'italian40' },
+          { id: 'coppe-4', suit: 'coppe', rank: 4, deck: 'italian40' },
         ],
         p2: [
           { id: 'bastoni-5', suit: 'bastoni', rank: 5, deck: 'italian40' },
           { id: 'denari-10', suit: 'denari', rank: 10, deck: 'italian40' },
+          { id: 'denari-2', suit: 'denari', rank: 2, deck: 'italian40' },
         ],
         p3: [
           { id: 'spade-3', suit: 'spade', rank: 3, deck: 'italian40' },
           { id: 'coppe-10', suit: 'coppe', rank: 10, deck: 'italian40' },
+          { id: 'spade-1', suit: 'spade', rank: 1, deck: 'italian40' },
         ],
         p4: [
           { id: 'bastoni-3', suit: 'bastoni', rank: 3, deck: 'italian40' },
-          { id: 'denari-7', suit: 'denari', rank: 7, deck: 'italian40' },
+          { id: 'denari-3', suit: 'denari', rank: 3, deck: 'italian40' },
+          { id: 'denari-4', suit: 'denari', rank: 4, deck: 'italian40' },
         ],
       },
       deck: [],
     }) as ScopaEngine;
 
-    // p1 plays Ace on empty table -> Ace captures itself, table remains empty, NO Scopa!
-    expect(riggedEmpty.handleAction('p1', { type: 'PLAY_CARD', cardId: 'spade-1' }).ok).toBe(true);
+    const playAndResolve = (pid: string, cardId: string) => {
+      const res = riggedEmpty.handleAction(pid, { type: 'PLAY_CARD', cardId });
+      expect(res.ok).toBe(true);
+      expect(res.scheduleResolveMs).toBeGreaterThanOrEqual(1150);
+      expect(riggedEmpty.getPhase()).toBe('trick_resolve');
+      return riggedEmpty.getClientView('p1');
+    };
+
+    // p1 plays denari-1 (Ace) on empty table -> showcase shows isSelfAce + denariCapturedCount=1, NO Scopa!
+    const vStageAce = playAndResolve('p1', 'denari-1');
+    expect(vStageAce.specific.scopaActivePlay?.isSelfAce).toBe(true);
+    expect(vStageAce.specific.scopaActivePlay?.denariCapturedCount).toBe(1);
+    expect(vStageAce.specific.lastScopaMoveSummary).toContain('Asso di Denari');
+    expect(vStageAce.lastEventEffect?.type).not.toBe('scopa');
+    riggedEmpty.resolvePendingTransition();
+
     const vAfterAce = riggedEmpty.getClientView('p1');
     expect(vAfterAce.specific.scopaTableCards?.length).toBe(0);
     expect(vAfterAce.specific.capturedCounts?.['team-0']).toBe(1);
     expect(vAfterAce.specific.scopaCounts?.['team-0']).toBe(0);
-    expect(vAfterAce.specific.lastScopaCapture?.isScopa).toBe(false);
-    expect(vAfterAce.lastEventEffect?.type).not.toBe('scopa');
 
-    // p2 drops bastoni-5 -> p3 plays spade-3 (drops) -> wait: let's test Scopa banner clearing:
-    // Play a normal Scopa and verify next card clears lastEventEffect from 'scopa'
-    expect(riggedEmpty.handleAction('p2', { type: 'PLAY_CARD', cardId: 'bastoni-5' }).ok).toBe(true);
-    expect(riggedEmpty.handleAction('p3', { type: 'PLAY_CARD', cardId: 'spade-3' }).ok).toBe(true);
-    expect(riggedEmpty.handleAction('p4', { type: 'PLAY_CARD', cardId: 'bastoni-3' }).ok).toBe(true);
+    // p2 drops bastoni-5 -> p3 drops spade-3 -> p4 captures spade-3 with bastoni-3 (table has bastoni-5)
+    playAndResolve('p2', 'bastoni-5');
+    riggedEmpty.resolvePendingTransition();
+    playAndResolve('p3', 'spade-3');
+    riggedEmpty.resolvePendingTransition();
+    playAndResolve('p4', 'bastoni-3');
+    riggedEmpty.resolvePendingTransition();
+
     // p1 plays coppe-5 -> takes bastoni-5 and empties table -> real SCOPA!
-    expect(riggedEmpty.handleAction('p1', { type: 'PLAY_CARD', cardId: 'coppe-5' }).ok).toBe(true);
-    expect(riggedEmpty.getClientView('p1').lastEventEffect?.type).toBe('scopa');
-    expect(riggedEmpty.getClientView('p1').specific.lastScopaCapture?.isScopa).toBe(true);
+    const vScopa = playAndResolve('p1', 'coppe-5');
+    expect(vScopa.lastEventEffect?.type).toBe('scopa');
+    expect(vScopa.specific.scopaActivePlay?.isScopa).toBe(true);
+    riggedEmpty.resolvePendingTransition();
 
-    // Next move by p2 (drops denari-10) MUST clear the Scopa effect & lastScopaCapture!
-    expect(riggedEmpty.handleAction('p2', { type: 'PLAY_CARD', cardId: 'denari-10' }).ok).toBe(true);
-    expect(riggedEmpty.getClientView('p1').lastEventEffect?.type).toBe('card_play');
-    expect(riggedEmpty.getClientView('p1').specific.lastScopaCapture).toBeUndefined();
+    // p2 drops denari-10 -> clears Scopa effect!
+    const vDropRe = playAndResolve('p2', 'denari-10');
+    expect(vDropRe.lastEventEffect?.type).toBe('card_play');
+    riggedEmpty.resolvePendingTransition();
 
-    // p3 captures denari-10 (Re Bello!) with coppe-10; p4 drops denari-7 -> round ends!
-    expect(riggedEmpty.handleAction('p3', { type: 'PLAY_CARD', cardId: 'coppe-10' }).ok).toBe(true);
-    expect(riggedEmpty.handleAction('p4', { type: 'PLAY_CARD', cardId: 'denari-7' }).ok).toBe(true);
+    // p3 captures denari-10 (Re Bello!) with coppe-10
+    const vTakeRe = playAndResolve('p3', 'coppe-10');
+    expect(vTakeRe.specific.scopaActivePlay?.capturedReBello).toBe(true);
+    expect(vTakeRe.specific.scopaActivePlay?.denariCapturedCount).toBe(1);
+    riggedEmpty.resolvePendingTransition();
+
+    // p4 drops denari-3 -> p1 drops coppe-4 -> p2 drops denari-2 -> p3 plays spade-1 (Asso piglia tutto: sweeps denari-3, coppe-4, denari-2!)
+    playAndResolve('p4', 'denari-3');
+    riggedEmpty.resolvePendingTransition();
+    playAndResolve('p1', 'coppe-4');
+    riggedEmpty.resolvePendingTransition();
+    playAndResolve('p2', 'denari-2');
+    riggedEmpty.resolvePendingTransition();
+    const vSweep = playAndResolve('p3', 'spade-1');
+    expect(vSweep.specific.scopaActivePlay?.isAceSweep).toBe(true);
+    expect(vSweep.specific.scopaActivePlay?.denariCapturedCount).toBe(2);
+    riggedEmpty.resolvePendingTransition();
+
+    // p4 drops denari-4 (last card of round -> goes to lastCapturer team-0! Now team-0 has Denari 1, 2, 3, 4 = Napoli 1-4 = +4 pt!)
+    playAndResolve('p4', 'denari-4');
+    riggedEmpty.resolvePendingTransition();
 
     const endView = riggedEmpty.getClientView('p1');
     expect(['round_over', 'game_over']).toContain(endView.phase);
     const br = endView.specific.scopaBreakdown!;
-    expect(br).toBeDefined();
     const team0 = br.find((b) => b.key === 'team-0')!;
     const team1 = br.find((b) => b.key === 'team-1')!;
-    // team-0 captured denari-10 (Re Bello) -> +1 point for Re Bello!
     expect(team0.hasReBello).toBe(true);
     expect(team0.pointsReBello).toBe(1);
-    expect(team1.hasReBello).toBe(false);
-    expect(team1.pointsReBello).toBe(0);
+    expect(team0.napoliCount).toBe(4);
+    expect(team0.pointsNapoli).toBe(4);
+    expect(team1.napoliCount).toBe(0);
+    expect(team1.pointsNapoli).toBe(0);
     expect(team0.totalRoundPoints).toBe(
       team0.pointsCards +
         team0.pointsDenari +
         team0.pointsSettebello +
         team0.pointsReBello +
+        team0.pointsNapoli +
         team0.pointsPrimiera +
         team0.pointsScope
     );
+  });
+
+  it('Bisca: calling >= 3 and hitting exact tricks awards +1 life bonus (3 -> 4), while calling 2 does not', () => {
+    const players = makePlayers(2);
+    const engine = new BiscaEngine(players, {
+      maxPlayers: 2,
+      biscaMaxCards: 5,
+      biscaPattern: 'up-down',
+    });
+    engine.start();
+
+    const firstId = engine.getClientView('p1').currentTurnPlayerId!;
+    const secondId = firstId === 'p1' ? 'p2' : 'p1';
+
+    // Rig 5-card round: firstId holds 3 top Denari + 2 weak Bastoni, secondId holds 2 mid Denari + 3 weak Bastoni
+    const rigged = engine.cloneWithDeterminization(firstId, {
+      hands: {
+        [firstId]: [
+          { id: 'denari-3', suit: 'denari', rank: 3, deck: 'italian40' },
+          { id: 'denari-10', suit: 'denari', rank: 10, deck: 'italian40' },
+          { id: 'denari-9', suit: 'denari', rank: 9, deck: 'italian40' },
+          { id: 'bastoni-2', suit: 'bastoni', rank: 2, deck: 'italian40' },
+          { id: 'bastoni-4', suit: 'bastoni', rank: 4, deck: 'italian40' },
+        ],
+        [secondId]: [
+          { id: 'bastoni-5', suit: 'bastoni', rank: 5, deck: 'italian40' },
+          { id: 'bastoni-6', suit: 'bastoni', rank: 6, deck: 'italian40' },
+          { id: 'bastoni-7', suit: 'bastoni', rank: 7, deck: 'italian40' },
+          { id: 'denari-7', suit: 'denari', rank: 7, deck: 'italian40' },
+          { id: 'denari-6', suit: 'denari', rank: 6, deck: 'italian40' },
+        ],
+      },
+      deck: [],
+    }) as BiscaEngine;
+
+    // firstId calls 3 (hook allows secondId to call 0 or 1, NOT 2 since 3+2=5)
+    expect(rigged.handleAction(firstId, { type: 'BISCA_BID', bid: 3 }).ok).toBe(true);
+    expect(rigged.handleAction(secondId, { type: 'BISCA_BID', bid: 1 }).ok).toBe(true);
+
+    // Play 5 deterministic tricks: firstId wins 3 tricks, secondId wins 2 tricks
+    const seq: [string, string][] = [
+      ['denari-3', 'bastoni-5'], // firstId wins (1)
+      ['denari-10', 'bastoni-6'], // firstId wins (2)
+      ['denari-9', 'bastoni-7'], // firstId wins (3)
+      ['bastoni-2', 'denari-7'], // secondId wins (1)
+      ['denari-6', 'bastoni-4'], // secondId leads & wins (2)
+    ];
+    for (let i = 0; i < 5; i++) {
+      const turnA = rigged.getClientView('p1').currentTurnPlayerId!;
+      const [c1, c2] = seq[i];
+      const turnB = turnA === firstId ? secondId : firstId;
+      expect(rigged.handleAction(turnA, { type: 'PLAY_CARD', cardId: c1 }).ok).toBe(true);
+      expect(rigged.handleAction(turnB, { type: 'PLAY_CARD', cardId: c2 }).ok).toBe(true);
+      expect(rigged.getPhase()).toBe('trick_resolve');
+      rigged.resolvePendingTransition();
+    }
+
+    const fin = rigged.getClientView('p1');
+    expect(fin.phase).toBe('round_over');
+    const lastRes = fin.specific.bisca!.roundHistory[0].results;
+    expect(lastRes[firstId].livesGained).toBe(1);
+    expect(lastRes[firstId].livesAfter).toBe(4);
+    expect(fin.specific.bisca!.lives[firstId]).toBe(4);
+    expect(lastRes[secondId].livesGained).toBe(0);
+    expect(lastRes[secondId].livesLost).toBe(1);
+    expect(fin.specific.bisca!.lives[secondId]).toBe(2);
+  });
+
+  it('Bisca in 8 players: deals all 40 cards (5 each, 0 deck) and finishes a full 8-bot elimination game', () => {
+    expect(validatePlayerCountForGame('bisca', 8)).toBeNull();
+    expect(validatePlayerCountForGame('bisca', 9)).not.toBeNull();
+
+    const players = makePlayers(8);
+    const engine = new BiscaEngine(players, {
+      maxPlayers: 8,
+      biscaMaxCards: 5,
+      biscaPattern: 'up-down',
+    });
+    engine.start();
+
+    const v0 = engine.getClientView('p1');
+    expect(v0.specific.bisca?.cardsThisRound).toBe(5);
+    expect(v0.deckCount).toBe(0); // 8 * 5 = 40 cards -> empty deck!
+    expect(v0.myHand.length).toBe(5);
+    expect(Object.values(v0.handCounts)).toEqual([5, 5, 5, 5, 5, 5, 5, 5]);
+
+    const diffs: BotDifficulty[] = ['easy', 'medium', 'expert'];
+    let safety = 0;
+    while (engine.getPhase() !== 'game_over' && safety < 1600) {
+      safety++;
+      const phase = engine.getPhase();
+      if (phase === 'trick_resolve') {
+        engine.resolvePendingTransition();
+        continue;
+      }
+      if (phase === 'round_over') {
+        engine.handleAction('p1', { type: 'NEXT_ROUND' });
+        continue;
+      }
+      const turnId = engine.getClientView('p1').currentTurnPlayerId!;
+      const diff = diffs[Number(turnId.slice(1)) % 3];
+      const act = chooseBotActionSync(engine, turnId, diff, {
+        iterations: 10,
+        timeBudgetMs: 30,
+      })!;
+      expect(engine.handleAction(turnId, act).ok).toBe(true);
+    }
+
+    expect(engine.getPhase()).toBe('game_over');
+    const fin = engine.getClientView('p1');
+    expect(fin.winnerIds && fin.winnerIds.length).toBeGreaterThan(0);
   });
 
   it('Briscola in 3: removes a random 2 (39 cards) and completes a full match with bots', () => {
@@ -678,9 +840,13 @@ describe('Authentic Italian Rules: 3p Briscola, 3p Tressette, 4p Scopone, Scopa 
     while (
       engine.getPhase() !== 'round_over' &&
       engine.getPhase() !== 'game_over' &&
-      safety < 200
+      safety < 260
     ) {
       safety++;
+      if (engine.getPhase() === 'trick_resolve') {
+        engine.resolvePendingTransition();
+        continue;
+      }
       const turnId = engine.getClientView('p1').currentTurnPlayerId!;
       const act = chooseBotActionSync(engine, turnId, 'medium')!;
       expect(engine.handleAction(turnId, act).ok).toBe(true);

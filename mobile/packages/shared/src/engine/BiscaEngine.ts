@@ -343,14 +343,17 @@ export class BiscaEngine extends BaseGameEngine {
 
     const diff = Math.abs(bid - won);
     if (this.phase === 'round_over' || this.phase === 'game_over') {
-      return diff === 0 ? 40 : -20 * diff;
+      if (diff === 0) {
+        return bid >= 3 ? 62 : 40;
+      }
+      return -20 * diff;
     }
 
     if (won > bid) return -22 * (won - bid);
     const needed = bid - won;
     if (needed > remaining) return -20 * (needed - remaining);
 
-    let score = needed === 0 ? 14 : 6 - needed * 1.5;
+    let score = needed === 0 ? (bid >= 3 ? 22 : 14) : 6 - needed * 1.5;
     // Slight bonus if holding strong Denari/Spade when still needing tricks, or weak Bastoni when needing 0
     for (const c of this.hands.get(playerId) ?? []) {
       const pwr = isAssoDiDenari(c) ? 100 : getBiscaCardPower(c, 'highest');
@@ -515,6 +518,7 @@ export class BiscaEngine extends BaseGameEngine {
   private finishRound(): void {
     const results: BiscaRoundResult['results'] = {};
     const activeBefore = this.getActivePlayers();
+    const bonusEarners: string[] = [];
 
     for (const p of this.players) {
       if (this.eliminatedIds.has(p.id)) {
@@ -522,6 +526,7 @@ export class BiscaEngine extends BaseGameEngine {
           bid: 0,
           tricks: 0,
           livesLost: 0,
+          livesGained: 0,
           livesAfter: 0,
           eliminated: true,
         };
@@ -530,18 +535,25 @@ export class BiscaEngine extends BaseGameEngine {
 
       const bid = this.bids.get(p.id) ?? 0;
       const tricks = this.tricksWon.get(p.id) ?? 0;
+      const prevLives = this.lives.get(p.id) ?? 3;
       const livesLost = Math.abs(bid - tricks);
-      const livesAfter = Math.max(0, (this.lives.get(p.id) ?? 3) - livesLost);
+      // Bonus: chi chiama 3 o più prese e le azzecca esattamente guadagna +1 vita!
+      const livesGained = bid >= 3 && tricks === bid ? 1 : 0;
+      const livesAfter = Math.max(0, prevLives - livesLost + livesGained);
       this.lives.set(p.id, livesAfter);
       const eliminated = livesAfter <= 0;
       if (eliminated) {
         this.eliminatedIds.add(p.id);
+      }
+      if (livesGained > 0) {
+        bonusEarners.push(`${p.nickname} (+1 vita, chiamata da ${bid})`);
       }
 
       results[p.id] = {
         bid,
         tricks,
         livesLost,
+        livesGained,
         livesAfter,
         eliminated,
       };
@@ -553,13 +565,15 @@ export class BiscaEngine extends BaseGameEngine {
       results,
     });
 
+    const bonusNote = bonusEarners.length > 0 ? ` Bonus: ${bonusEarners.join(', ')}!` : '';
+
     const survivors = this.getActivePlayers();
     if (survivors.length <= 1) {
       this.phase = 'game_over';
       if (survivors.length === 1) {
         this.winnerIds = [survivors[0].id];
         this.winnerLabel = survivors[0].nickname;
-        this.lastActionText = `Bisca conclusa! Vince ${this.winnerLabel} con ${this.lives.get(survivors[0].id)} ${this.lives.get(survivors[0].id) === 1 ? 'vita' : 'vite'}!`;
+        this.lastActionText = `Bisca conclusa! Vince ${this.winnerLabel} con ${this.lives.get(survivors[0].id)} ${this.lives.get(survivors[0].id) === 1 ? 'vita' : 'vite'}!${bonusNote}`;
       } else {
         // Everyone reached 0 on the exact same final round -> least lives lost on final round wins
         const minLost = Math.min(...activeBefore.map((p) => results[p.id].livesLost));
@@ -571,7 +585,7 @@ export class BiscaEngine extends BaseGameEngine {
       this.emitEffect('game_over', this.winnerIds[0], this.lastActionText);
     } else {
       this.phase = 'round_over';
-      this.lastActionText = `Fine mano ${this.roundNumber}! Restano in gioco ${survivors.length} giocatori.`;
+      this.lastActionText = `Fine mano ${this.roundNumber}! Restano in gioco ${survivors.length} giocatori.${bonusNote}`;
       this.emitEffect('round_over', undefined, this.lastActionText);
     }
   }
@@ -633,6 +647,11 @@ export class BiscaEngine extends BaseGameEngine {
       }
       // Adjust slightly for number of active opponents
       expected *= 3 / Math.max(2, activeCount);
+
+      // Slight incentive to bid 3 when hand is already very strong (near 3) for the +1 life bonus!
+      if (k >= 3 && expected >= 2.62 && expected < 3) {
+        expected += 0.28;
+      }
 
       let bid = Math.max(0, Math.min(k, Math.round(expected)));
       if (forbidden !== null && bid === forbidden) {
