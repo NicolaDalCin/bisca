@@ -98,11 +98,13 @@ export interface ScopaTeamBreakdown {
   cardsCount: number;
   denariCount: number;
   hasSettebello: boolean;
+  hasReBello: boolean;
   primieraScore: number;
   scopeCount: number;
   pointsCards: number;
   pointsDenari: number;
   pointsSettebello: number;
+  pointsReBello: number;
   pointsPrimiera: number;
   pointsScope: number;
   totalRoundPoints: number;
@@ -168,6 +170,8 @@ export interface DurakBoutPair {
 export interface GameSpecificView {
   // Trick-taking games (Briscola, Briscola a 5, Tressette, Bisca)
   tableCards?: TrickCard[];
+  /** Winner of the completed trick during trick_resolve pause (for UI highlight) */
+  pendingTrickWinnerId?: string | null;
   lastTrick?: {
     cards: TrickCard[];
     winnerId: string;

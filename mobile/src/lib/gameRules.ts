@@ -52,10 +52,10 @@ export const GAMES_META: Record<GameType, GameMeta> = {
     defaultDeckStyle: 'trevigiane',
     allowedCounts: [2, 4],
     rules: [
-      'Asso Piglia Tutto: giocando un Asso quando ci sono carte in tavola raccogli tutto il tavolo!',
+      'Asso Piglia Tutto: raccoglie tutte le carte in tavola (su tavolo vuoto prende se stesso, senza fare Scopa).',
       'In 2 giocatori: 3 carte a testa + 4 sul tavolo con pesca dal mazzo.',
       'In 4 giocatori (Scopone a coppie): tutte e 40 le carte vengono date fuori subito (10 a testa).',
-      'Punti svelati alla fine: Carte (+1), Denari (+1), Settebello (+1), Primiera (+1) + Scope.',
+      'Punti svelati alla fine: Carte (+1), Denari (+1), Settebello (+1), Re Bello / Re di Denari (+1), Primiera (+1) + Scope.',
     ],
   },
   tressette: {
@@ -77,16 +77,16 @@ export const GAMES_META: Record<GameType, GameMeta> = {
     id: 'bisca',
     title: 'Bisca Trevigiana',
     shortTitle: 'Bisca',
-    subtitle: '3 vite · 1 carta al buio · Asso a scelta',
+    subtitle: '5→1 carte · 3 vite · Asso a scelta',
     playersLabel: '2 - 4 g.',
     defaultDeckStyle: 'trevigiane',
     allowedCounts: [2, 3, 4],
     rules: [
+      'Si parte da 5 carte a scendere (5 → 4 → 3 → 2 → 1).',
       'Gerarchia fissa dei semi: Denari > Spade > Coppe > Bastoni (a parità di seme: Asso, 3, Re, Cavallo, Fante, 7..2).',
       'Asso di Denari: chi lo gioca decide SUL MOMENTO se farlo valere più di tutto (MAX) o meno di tutto (ZERO).',
-      'Mano con 1 carta (al buio): NON vedi la tua carta ma vedi quelle di tutti gli altri!',
-      'La somma delle mani chiamate deve essere diversa dalle carte date (almeno uno perde vite!).',
-      'Tutti partono con 3 vite: per ogni presa di scarto perdi 1 vita. Vince l’ultimo rimasto in gioco!',
+      'Mano da 1 carta (al buio): NON vedi la tua carta ma vedi quelle degli altri; al tuo turno toccala per scoprirla e giocare!',
+      'La somma delle chiamate deve essere diversa dalle carte date; si parte da 3 vite e si perde 1 vita per presa di scarto.',
     ],
   },
   durak: {

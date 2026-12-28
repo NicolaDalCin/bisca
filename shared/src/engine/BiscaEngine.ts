@@ -119,13 +119,14 @@ export class BiscaEngine extends BaseGameEngine {
     const peak = Math.max(2, Math.min(requestedMax, maxPossible));
     const pattern = this.variants.biscaPattern ?? 'up-down';
 
-    // Build repeating cycle (up-down: 1,2..peak..2; up-only: 1,2..peak)
+    // Progressione Bisca: parte direttamente da 5 carte (5 -> 4 -> 3 -> 2 -> 1),
+    // poi risale se restano più giocatori con vite (2 -> 3 -> 4 -> 5 -> ...)
     this.roundCycle = [];
     if (pattern === 'up-only') {
-      for (let k = 1; k <= peak; k++) this.roundCycle.push(k);
+      for (let k = peak; k >= 1; k--) this.roundCycle.push(k);
     } else {
-      for (let k = 1; k <= peak; k++) this.roundCycle.push(k);
-      for (let k = peak - 1; k >= 2; k--) this.roundCycle.push(k);
+      for (let k = peak; k >= 1; k--) this.roundCycle.push(k);
+      for (let k = 2; k <= peak - 1; k++) this.roundCycle.push(k);
     }
 
     this.lives.clear();
@@ -369,7 +370,7 @@ export class BiscaEngine extends BaseGameEngine {
       this.pendingTrickWinnerId = winnerId;
       this.phase = 'trick_resolve';
       this.lastActionText = `${this.getPlayerName(winnerId)} fa la presa!`;
-      return { ok: true, scheduleResolveMs: 2200 };
+      return { ok: true, scheduleResolveMs: 1500 };
     }
 
     this.currentTurnIndex = this.findNextActiveIndex(this.currentTurnIndex);
@@ -747,6 +748,7 @@ export class BiscaEngine extends BaseGameEngine {
       winnerLabel: this.winnerLabel,
       specific: {
         tableCards: [...this.tableCards],
+        pendingTrickWinnerId: this.phase === 'trick_resolve' ? this.pendingTrickWinnerId : null,
         lastTrick: this.lastTrick,
         bisca: {
           cardsThisRound: this.cardsThisRound,

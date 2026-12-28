@@ -132,6 +132,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const lastSeqRef = useRef<number>(0);
   const prevTurnRef = useRef<string | null>(null);
+  const scopaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isHost = room.hostId === myPlayerId;
   const gameMeta = GAMES_META[view.gameType];
@@ -151,12 +152,16 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
   }, [briscola5?.minNextBid]);
 
-  // Clear pending Bisca Asso prompt if turn/phase changes
+  // Clear pending Bisca Asso prompt if turn/phase changes or card leaves hand
   useEffect(() => {
-    if (view.phase !== 'playing' || !isMyTurn) {
+    if (
+      view.phase !== 'playing' ||
+      !isMyTurn ||
+      (pendingBiscaAssoCardId && !myHandIdSet.has(pendingBiscaAssoCardId))
+    ) {
       setPendingBiscaAssoCardId(null);
     }
-  }, [view.phase, isMyTurn]);
+  }, [view.phase, isMyTurn, pendingBiscaAssoCardId, myHandIdSet]);
 
   // Hands-free Italian Voice Bidding in Briscola a 5 whenever mic is ON on your auction turn
   const voiceAuction = useVoiceAuction({
@@ -166,6 +171,27 @@ export const GameTable: React.FC<GameTableProps> = ({
     onValidAction: onSendAction,
   });
 
+  // Cleanup Scopa toast timer on unmount
+  useEffect(() => {
+    return () => {
+      if (scopaTimerRef.current) {
+        clearTimeout(scopaTimerRef.current);
+        scopaTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Always clear Scopa toast when starting a new round or reaching round/game end
+  useEffect(() => {
+    if (view.phase === 'round_over' || view.phase === 'game_over') {
+      if (scopaTimerRef.current) {
+        clearTimeout(scopaTimerRef.current);
+        scopaTimerRef.current = null;
+      }
+      setScopaBanner(null);
+    }
+  }, [view.roundNumber, view.phase]);
+
   useEffect(() => {
     const eff = view.lastEventEffect;
     if (!eff || eff.seq === lastSeqRef.current) return;
@@ -174,14 +200,26 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (eff.type === 'scopa') {
       onScopaFeedback();
       setScopaBanner(eff.message || 'SCOPA!');
-      const timer = setTimeout(() => setScopaBanner(null), 2200);
-      return () => clearTimeout(timer);
-    } else if (eff.type === 'trick_win' || eff.type === 'bito') {
-      onCaptureFeedback();
-    } else if (eff.type === 'game_over') {
-      onScopaFeedback();
-    } else if (eff.type === 'card_play' || eff.type === 'bid') {
-      onCardPlayFeedback();
+      if (scopaTimerRef.current) clearTimeout(scopaTimerRef.current);
+      scopaTimerRef.current = setTimeout(() => {
+        scopaTimerRef.current = null;
+        setScopaBanner(null);
+      }, 2000);
+    } else {
+      // Immediately clear any lingering Scopa toast on every subsequent card play/capture/round transition
+      if (scopaTimerRef.current) {
+        clearTimeout(scopaTimerRef.current);
+        scopaTimerRef.current = null;
+      }
+      setScopaBanner(null);
+
+      if (eff.type === 'trick_win' || eff.type === 'bito') {
+        onCaptureFeedback();
+      } else if (eff.type === 'game_over') {
+        onScopaFeedback();
+      } else if (eff.type === 'card_play' || eff.type === 'bid') {
+        onCardPlayFeedback();
+      }
     }
   }, [view.lastEventEffect, onCardPlayFeedback, onCaptureFeedback, onScopaFeedback]);
 
@@ -590,10 +628,18 @@ export const GameTable: React.FC<GameTableProps> = ({
           {/* Trick-taking Games — Organized Horizontal/Grid Rows */}
           {isTrickGame && (
             <View style={styles.trickContainer}>
-              {trickCards.length === 0 ? (
-                <View style={styles.emptyFeltPrompt}>
-                  <Text style={styles.emptyFeltText}>
-                    {view.phase === 'bidding'
+              {(() => {
+                const singlePlayableCard =
+                  view.phase === 'playing' &&
+                  isMyTurn &&
+                  view.playableCardIds.length === 1
+                    ? view.myHand.find((c) => c.id === view.playableCardIds[0]) ?? null
+                    : null;
+                const canTapPromptToPlay = Boolean(singlePlayableCard);
+
+                if (trickCards.length === 0) {
+                  const promptText =
+                    view.phase === 'bidding'
                       ? view.gameType === 'briscola5'
                         ? briscola5 && briscola5.highestBid > 0
                           ? `Asta attuale: ${briscola5.highestBid} (${room.players.find((p) => p.id === briscola5.highestBidderId)?.nickname ?? ''})`
@@ -610,59 +656,102 @@ export const GameTable: React.FC<GameTableProps> = ({
                             ? '1° giro finito! Scegli il seme di Briscola'
                             : `${room.players.find((p) => p.id === briscola5?.callerId)?.nickname ?? 'Il chiamante'} sta scegliendo la Briscola...`
                           : isMyTurn
-                            ? 'Tocca una carta per giocarla'
-                            : 'In attesa della giocata...'}
-                  </Text>
-                </View>
-              ) : (
-                <View style={styles.trickRowsStack}>
-                  {trickRows.map((row, rowIdx) => (
-                    <View key={`row-${rowIdx}`} style={styles.trickRow}>
-                      {row.map((tc, colIdx) => {
-                        const globalIdx = rowIdx * 3 + colIdx;
-                        const p = room.players.find((pl) => pl.id === tc.playerId);
-                        const tilt = TRICK_TILTS[globalIdx % TRICK_TILTS.length];
-                        const isMine = tc.playerId === myPlayerId;
-                        const isMate = tc.playerId === teammateId;
-                        return (
-                          <View key={tc.card.id} style={styles.trickSlot}>
-                            <View style={{ transform: [{ rotate: tilt }] }}>
-                              <PlayingCard
-                                card={tc.card}
-                                size={centerCardSize}
-                                teammateHighlight={isMate}
-                                specialBadge={getSpecialBadge(tc.card, true)}
-                              />
-                            </View>
-                            <View
-                              style={[
-                                styles.trickOwnerPill,
-                                isMine && styles.trickOwnerPillMe,
-                                isMate && styles.trickOwnerPillMate,
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.trickOwnerText,
-                                  isMine && { color: COLORS.goldBright },
-                                  isMate && { color: '#7DD3FC' },
-                                ]}
-                                numberOfLines={1}
-                              >
-                                {isMine
-                                  ? 'Tu'
-                                  : isMate
-                                    ? `${p?.nickname ?? ''} · Comp.`
-                                    : p?.nickname ?? ''}
-                              </Text>
-                            </View>
-                          </View>
-                        );
-                      })}
+                            ? isBlindBiscaRound
+                              ? 'Tocca la tua carta (o qui) per scoprirla e giocare'
+                              : 'Tocca una carta per giocarla'
+                            : 'In attesa della giocata...';
+
+                  if (canTapPromptToPlay && singlePlayableCard) {
+                    return (
+                      <Pressable
+                        onPress={() => handleTapHandCard(singlePlayableCard)}
+                        style={[styles.emptyFeltPrompt, styles.emptyFeltPromptAction]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={[styles.emptyFeltText, styles.emptyFeltTextAction]}>
+                          {promptText}
+                        </Text>
+                      </Pressable>
+                    );
+                  }
+
+                  return (
+                    <View style={styles.emptyFeltPrompt}>
+                      <Text style={styles.emptyFeltText}>{promptText}</Text>
                     </View>
-                  ))}
-                </View>
-              )}
+                  );
+                }
+
+                return (
+                  <View style={styles.trickRowsStack}>
+                    {trickRows.map((row, rowIdx) => (
+                      <View key={`row-${rowIdx}`} style={styles.trickRow}>
+                        {row.map((tc, colIdx) => {
+                          const globalIdx = rowIdx * 3 + colIdx;
+                          const p = room.players.find((pl) => pl.id === tc.playerId);
+                          const tilt = TRICK_TILTS[globalIdx % TRICK_TILTS.length];
+                          const isMine = tc.playerId === myPlayerId;
+                          const isMate = tc.playerId === teammateId;
+                          const isTrickWinner =
+                            view.phase === 'trick_resolve' &&
+                            view.specific.pendingTrickWinnerId === tc.playerId;
+                          return (
+                            <View key={tc.card.id} style={styles.trickSlot}>
+                              <View style={{ transform: [{ rotate: tilt }] }}>
+                                <PlayingCard
+                                  card={tc.card}
+                                  size={centerCardSize}
+                                  highlighted={isTrickWinner}
+                                  teammateHighlight={isMate && !isTrickWinner}
+                                  specialBadge={getSpecialBadge(tc.card, true)}
+                                />
+                              </View>
+                              <View
+                                style={[
+                                  styles.trickOwnerPill,
+                                  isMine && styles.trickOwnerPillMe,
+                                  isMate && styles.trickOwnerPillMate,
+                                  isTrickWinner && styles.trickOwnerPillWinner,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.trickOwnerText,
+                                    isMine && { color: COLORS.goldBright },
+                                    isMate && { color: '#7DD3FC' },
+                                    isTrickWinner && { color: '#042214' },
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {isTrickWinner
+                                    ? `${isMine ? 'Tu' : p?.nickname ?? ''} · Vince!`
+                                    : isMine
+                                      ? 'Tu'
+                                      : isMate
+                                        ? `${p?.nickname ?? ''} · Comp.`
+                                        : p?.nickname ?? ''}
+                                </Text>
+                              </View>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    ))}
+
+                    {isBlindBiscaRound && singlePlayableCard && (
+                      <Pressable
+                        onPress={() => handleTapHandCard(singlePlayableCard)}
+                        style={[styles.emptyFeltPrompt, styles.emptyFeltPromptAction]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={[styles.emptyFeltText, styles.emptyFeltTextAction]}>
+                          Tocca la tua carta (o qui) per scoprirla e giocare
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                );
+              })()}
             </View>
           )}
 
@@ -780,7 +869,8 @@ export const GameTable: React.FC<GameTableProps> = ({
           {scopaBanner && (
             <Animated.View
               entering={ZoomIn.springify()}
-              exiting={FadeOut.duration(260)}
+              exiting={FadeOut.duration(220)}
+              pointerEvents="none"
               style={styles.scopaBanner}
             >
               <Ionicons name="sparkles" size={18} color="#1A1405" />
@@ -1634,11 +1724,15 @@ const styles = StyleSheet.create({
     borderColor: '#38BDF8',
     backgroundColor: 'rgba(12, 46, 62, 0.88)',
   },
+  trickOwnerPillWinner: {
+    backgroundColor: COLORS.success,
+    borderColor: '#D1FAE5',
+  },
   trickOwnerText: {
     color: COLORS.textPrimary,
     fontSize: 10.5,
     fontWeight: '800',
-    maxWidth: 96,
+    maxWidth: 112,
   },
   emptyFeltPrompt: {
     paddingHorizontal: 16,
@@ -1648,11 +1742,20 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.10)',
   },
+  emptyFeltPromptAction: {
+    backgroundColor: 'rgba(227, 182, 91, 0.22)',
+    borderColor: COLORS.goldBright,
+    borderWidth: 1.5,
+  },
   emptyFeltText: {
     color: 'rgba(244, 247, 244, 0.85)',
     fontSize: 12.5,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  emptyFeltTextAction: {
+    color: COLORS.goldBright,
+    fontWeight: '800',
   },
   tressetteDrawnBar: {
     flexDirection: 'row',

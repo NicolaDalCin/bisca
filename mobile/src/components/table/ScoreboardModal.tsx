@@ -197,7 +197,12 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
                         </View>
                         <View style={[styles.miniPill, b.hasSettebello && styles.miniPillHit]}>
                           <Text style={styles.miniPillText}>
-                            7♦ {b.hasSettebello ? 'Sì' : 'No'}
+                            Settebello {b.hasSettebello ? '+1' : 'No'}
+                          </Text>
+                        </View>
+                        <View style={[styles.miniPill, b.hasReBello && styles.miniPillHit]}>
+                          <Text style={styles.miniPillText}>
+                            Re Bello {b.hasReBello ? '+1' : 'No'}
                           </Text>
                         </View>
                         <View style={[styles.miniPill, b.pointsPrimiera > 0 && styles.miniPillHit]}>

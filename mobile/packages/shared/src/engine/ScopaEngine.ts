@@ -133,9 +133,11 @@ export class ScopaEngine extends BaseGameEngine {
   }
 
   public findCaptureOptions(playedCard: Card, table: Card[]): Card[][] {
-    // Regola "Asso Piglia Tutto": giocando un Asso con carte sul tavolo si prende TUTTO!
+    // Regola "Asso Piglia Tutto":
+    // - con carte sul tavolo raccoglie TUTTO
+    // - su tavolo vuoto prende se stesso (non resta sul tavolo e non vale Scopa)
     if (playedCard.rank === 1) {
-      return table.length > 0 ? [[...table]] : [];
+      return table.length > 0 ? [[...table]] : [[]];
     }
 
     const exactSingles = table.filter((c) => c.rank === playedCard.rank);
@@ -254,13 +256,18 @@ export class ScopaEngine extends BaseGameEngine {
     const oppDenari = oppPile.filter((c) => c.suit === 'denari').length;
     const mySette = myPile.some((c) => c.suit === 'denari' && c.rank === 7) ? 1 : 0;
     const oppSette = oppPile.some((c) => c.suit === 'denari' && c.rank === 7) ? 1 : 0;
+    const myReBello = myPile.some((c) => c.suit === 'denari' && c.rank === 10) ? 1 : 0;
+    const oppReBello = oppPile.some((c) => c.suit === 'denari' && c.rank === 10) ? 1 : 0;
     const myPrim = this.computePrimiera(myPile);
     const oppPrim = this.computePrimiera(oppPile);
     const myScope = this.scopeCounts.get(myKey) ?? 0;
     const oppScope = this.scopeCounts.get(oppKey) ?? 0;
 
-    // Dense fractional proxy + exact scope & settebello weighting
-    let score = (myScope - oppScope) * 18 + (mySette - oppSette) * 16;
+    // Dense fractional proxy + exact scope, settebello & Re Bello weighting
+    let score =
+      (myScope - oppScope) * 18 +
+      (mySette - oppSette) * 16 +
+      (myReBello - oppReBello) * 16;
     score += (myPile.length - oppPile.length) * 1.4;
     score += (myDenari - oppDenari) * 3.2;
     score += (myPrim - oppPrim) * 0.25;
@@ -355,8 +362,10 @@ export class ScopaEngine extends BaseGameEngine {
       playedCard: card,
       options,
     };
+    this.lastCapture = undefined;
     this.phase = 'choosing_capture';
     this.lastActionText = `${currentPlayer.nickname} sta scegliendo la presa con ${getCardFullNameIT(card)}...`;
+    this.emitEffect('card_play', playerId);
     return { ok: true };
   }
 
@@ -374,12 +383,21 @@ export class ScopaEngine extends BaseGameEngine {
       this.deck.length === 0 &&
       this.players.every((p) => (this.hands.get(p.id)?.length ?? 0) === 0);
 
-    // Asso piglia tutto: sweeping mixed cards with an Ace does not give a free Scopa (only matching a single Ace does)
+    // Asso piglia tutto:
+    // - su tavolo vuoto: l'Asso prende se stesso (non resta sul tavolo e NON è Scopa)
+    // - con carte miste sul tavolo: raccoglie tutto senza fare Scopa gratuita (Scopa solo su singolo Asso)
+    const selfAceCapture = playedCard.rank === 1 && capturedCards.length === 0;
     const sweptByAce =
       playedCard.rank === 1 &&
+      capturedCards.length > 0 &&
       !(capturedCards.length === 1 && capturedCards[0].rank === 1);
 
-    const isScopa = this.tableCards.length === 0 && !isVeryLastCardOfRound && !sweptByAce;
+    const isScopa =
+      this.tableCards.length === 0 &&
+      capturedCards.length > 0 &&
+      !isVeryLastCardOfRound &&
+      !sweptByAce &&
+      !selfAceCapture;
     if (isScopa) {
       this.scopeCounts.set(scoreKey, (this.scopeCounts.get(scoreKey) ?? 0) + 1);
     }
@@ -395,6 +413,9 @@ export class ScopaEngine extends BaseGameEngine {
     if (isScopa) {
       this.lastActionText = `SCOPA! ${this.getPlayerName(playerId)} prende ${capturedNames} con ${getCardFullNameIT(playedCard)}!`;
       this.emitEffect('scopa', playerId, `SCOPA di ${this.getPlayerName(playerId)}!`);
+    } else if (selfAceCapture) {
+      this.lastActionText = `${this.getPlayerName(playerId)} gioca ${getCardFullNameIT(playedCard)} su tavolo vuoto: l'Asso prende se stesso.`;
+      this.emitEffect('trick_win', playerId);
     } else if (sweptByAce) {
       this.lastActionText = `ASSO PIGLIA TUTTO! ${this.getPlayerName(playerId)} raccoglie tutto il tavolo con ${getCardFullNameIT(playedCard)}!`;
       this.emitEffect('trick_win', playerId);
@@ -450,6 +471,9 @@ export class ScopaEngine extends BaseGameEngine {
     const settebello0 = pile0.some((c) => c.suit === 'denari' && c.rank === 7);
     const settebello1 = pile1.some((c) => c.suit === 'denari' && c.rank === 7);
 
+    const reBello0 = pile0.some((c) => c.suit === 'denari' && c.rank === 10);
+    const reBello1 = pile1.some((c) => c.suit === 'denari' && c.rank === 10);
+
     const primiera0 = this.computePrimiera(pile0);
     const primiera1 = this.computePrimiera(pile1);
 
@@ -462,11 +486,13 @@ export class ScopaEngine extends BaseGameEngine {
     const ptsDenari1 = denari1 > denari0 ? 1 : 0;
     const ptsSette0 = settebello0 ? 1 : 0;
     const ptsSette1 = settebello1 ? 1 : 0;
+    const ptsReBello0 = reBello0 ? 1 : 0;
+    const ptsReBello1 = reBello1 ? 1 : 0;
     const ptsPrim0 = primiera0 > primiera1 ? 1 : 0;
     const ptsPrim1 = primiera1 > primiera0 ? 1 : 0;
 
-    const roundPts0 = ptsCards0 + ptsDenari0 + ptsSette0 + ptsPrim0 + scope0;
-    const roundPts1 = ptsCards1 + ptsDenari1 + ptsSette1 + ptsPrim1 + scope1;
+    const roundPts0 = ptsCards0 + ptsDenari0 + ptsSette0 + ptsReBello0 + ptsPrim0 + scope0;
+    const roundPts1 = ptsCards1 + ptsDenari1 + ptsSette1 + ptsReBello1 + ptsPrim1 + scope1;
 
     const newTotal0 = (this.cumulativeScores.get(k0) ?? 0) + roundPts0;
     const newTotal1 = (this.cumulativeScores.get(k1) ?? 0) + roundPts1;
@@ -480,11 +506,13 @@ export class ScopaEngine extends BaseGameEngine {
         cardsCount: pile0.length,
         denariCount: denari0,
         hasSettebello: settebello0,
+        hasReBello: reBello0,
         primieraScore: primiera0,
         scopeCount: scope0,
         pointsCards: ptsCards0,
         pointsDenari: ptsDenari0,
         pointsSettebello: ptsSette0,
+        pointsReBello: ptsReBello0,
         pointsPrimiera: ptsPrim0,
         pointsScope: scope0,
         totalRoundPoints: roundPts0,
@@ -496,11 +524,13 @@ export class ScopaEngine extends BaseGameEngine {
         cardsCount: pile1.length,
         denariCount: denari1,
         hasSettebello: settebello1,
+        hasReBello: reBello1,
         primieraScore: primiera1,
         scopeCount: scope1,
         pointsCards: ptsCards1,
         pointsDenari: ptsDenari1,
         pointsSettebello: ptsSette1,
+        pointsReBello: ptsReBello1,
         pointsPrimiera: ptsPrim1,
         pointsScope: scope1,
         totalRoundPoints: roundPts1,
@@ -538,6 +568,7 @@ export class ScopaEngine extends BaseGameEngine {
           let val = 1;
           if (c.suit === 'denari') val += 4;
           if (c.suit === 'denari' && c.rank === 7) val += 20;
+          if (c.suit === 'denari' && c.rank === 10) val += 20;
           if (c.rank === 7) val += 5;
           if (c.rank === 6) val += 2;
           return s + val;
@@ -564,9 +595,18 @@ export class ScopaEngine extends BaseGameEngine {
       let h = 0;
       if (options.length > 0) {
         for (const opt of options) {
-          let optH = 22 + opt.length * 4;
-          if (opt.length === this.tableCards.length) optH += 100;
+          const isSelfAce = card.rank === 1 && opt.length === 0;
+          const isAceSweep =
+            card.rank === 1 && opt.length > 0 && !(opt.length === 1 && opt[0].rank === 1);
+          const scoresScopa =
+            !isSelfAce && !isAceSweep && opt.length > 0 && opt.length === this.tableCards.length;
+
+          let optH = isSelfAce ? 18 : 22 + opt.length * 4;
+          if (scoresScopa) optH += 100;
           if (opt.some((c) => c.suit === 'denari' && c.rank === 7)) optH += 55;
+          if (opt.some((c) => c.suit === 'denari' && c.rank === 10)) optH += 55;
+          if (card.suit === 'denari' && card.rank === 7) optH += 45;
+          if (card.suit === 'denari' && card.rank === 10) optH += 45;
           if (card.suit === 'denari') optH += 7;
           if (card.rank === 7) optH += 6;
           optH += opt.filter((c) => c.suit === 'denari').length * 7;
@@ -580,6 +620,8 @@ export class ScopaEngine extends BaseGameEngine {
       } else {
         const nextSum = this.tableCards.reduce((s, tc) => s + tc.rank, 0) + card.rank;
         h = -card.rank;
+        if (card.suit === 'denari' && card.rank === 7) h -= 45;
+        if (card.suit === 'denari' && card.rank === 10) h -= 45;
         if (card.suit === 'denari') h -= 12;
         if (card.rank === 7) h -= 18;
         if (nextSum <= 10) h -= 14;

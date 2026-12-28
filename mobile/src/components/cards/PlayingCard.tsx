@@ -63,20 +63,46 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
   }));
 
   if (faceDown || !card) {
-    return (
+    const backBody = (
       <Animated.View
         entering={FadeInUp.delay(enterDelayMs).duration(190)}
         style={[
           styles.cardBase,
           styles.cardBack,
           { width: dim.width, height: dim.height },
+          playable && styles.cardBackPlayable,
           animatedStyle,
         ]}
       >
         <View style={styles.faceClip}>
           <Image source={TREVIGIANE_BACK} style={styles.cardImage} resizeMode="stretch" />
+          {playable && (
+            <View style={styles.blindTapBadge}>
+              <Text style={styles.blindTapBadgeText}>TOCCA</Text>
+            </View>
+          )}
         </View>
       </Animated.View>
+    );
+
+    if (!onPress) return backBody;
+
+    return (
+      <Pressable
+        onPress={onPress}
+        onPressIn={() => {
+          if (playable) scale.value = 0.94;
+        }}
+        onPressOut={() => {
+          scale.value = 1;
+        }}
+        disabled={!playable}
+        pointerEvents="auto"
+        accessibilityRole="button"
+        accessibilityLabel="Carta coperta, tocca per scoprirla e giocare"
+      >
+        {backBody}
+      </Pressable>
     );
   }
 
@@ -214,6 +240,30 @@ const styles = StyleSheet.create({
     backgroundColor: '#3B3F46',
     borderWidth: 1.5,
     borderColor: '#D6C7A3',
+  },
+  cardBackPlayable: {
+    borderWidth: 2.5,
+    borderColor: COLORS.goldBright,
+    shadowColor: COLORS.gold,
+    shadowOpacity: 0.65,
+    shadowRadius: 10,
+    elevation: 11,
+  },
+  blindTapBadge: {
+    position: 'absolute',
+    bottom: 6,
+    left: 4,
+    right: 4,
+    paddingVertical: 3,
+    borderRadius: 5,
+    backgroundColor: 'rgba(227, 182, 91, 0.94)',
+    alignItems: 'center',
+  },
+  blindTapBadgeText: {
+    color: '#1A1405',
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.6,
   },
   rankTag: {
     position: 'absolute',

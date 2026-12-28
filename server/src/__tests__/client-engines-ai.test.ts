@@ -75,36 +75,93 @@ describe('Bisca Trevigiana — Suit Hierarchy, Live Asso di Denari, Blind 1-Card
     expect(winnerLow).toBe('p2');
   });
 
-  it('1-card blind round hides own card, exposes opponents cards, enforces hook rule, and handles blind Asso di Denari choice', () => {
+  it('starts directly at 5 cards (5 -> 4 -> 3 -> 2 -> 1), handles 1-card blind round play/reveal, hook rule, and blind Asso di Denari choice', () => {
     const players = makePlayers(3);
     const engine = new BiscaEngine(players, {
       maxPlayers: 3,
-      biscaMaxCards: 3,
+      biscaMaxCards: 5,
       biscaPattern: 'up-down',
     });
     engine.start();
 
-    // Round 1 is a 1-card blind round!
-    const v1 = engine.getClientView('p1');
+    // Round 1 MUST start at 5 cards (NOT 1!)
+    const r1 = engine.getClientView('p1');
+    expect(r1.specific.bisca?.cardsThisRound).toBe(5);
+    expect(r1.specific.bisca?.isBlindRound).toBe(false);
+    expect(r1.myHand.length).toBe(5);
+    expect(r1.specific.bisca?.lives).toEqual({ p1: 3, p2: 3, p3: 3 });
+
+    // Verify full 5 -> 4 -> 3 -> 2 -> 1 progression using a fresh 2-card peak engine to reach 1-card blind round cleanly
+    const seqEngine = new BiscaEngine(players, {
+      maxPlayers: 3,
+      biscaMaxCards: 5,
+      biscaPattern: 'up-only',
+    });
+    seqEngine.start();
+    const seenCardCounts: number[] = [];
+    for (let r = 0; r < 5 && seqEngine.getPhase() !== 'game_over'; r++) {
+      seenCardCounts.push(seqEngine.getClientView('p1').specific.bisca!.cardsThisRound);
+      let safety = 0;
+      while (
+        seqEngine.getPhase() !== 'round_over' &&
+        seqEngine.getPhase() !== 'game_over' &&
+        safety++ < 80
+      ) {
+        if (seqEngine.getPhase() === 'trick_resolve') {
+          seqEngine.resolvePendingTransition();
+        } else {
+          const tid = seqEngine.getClientView('p1').currentTurnPlayerId!;
+          // Keep everyone alive by rigging exact 0/valid plays or just letting medium bots play
+          seqEngine.handleAction(tid, seqEngine.chooseMediumAction(tid)!);
+        }
+      }
+      if (seqEngine.getPhase() === 'round_over') {
+        seqEngine.handleAction('p1', { type: 'NEXT_ROUND' });
+      }
+    }
+    expect(seenCardCounts.slice(0, Math.min(seenCardCounts.length, 5))).toEqual(
+      [5, 4, 3, 2, 1].slice(0, Math.min(seenCardCounts.length, 5))
+    );
+
+    // Deterministic 1-card blind round test (start from 2 -> advance to 1!)
+    const blindBase = new BiscaEngine(players, {
+      maxPlayers: 3,
+      biscaMaxCards: 2,
+      biscaPattern: 'up-down',
+    });
+    blindBase.start();
+    expect(blindBase.getClientView('p1').specific.bisca?.cardsThisRound).toBe(2);
+
+    // Play out round 1 (2 cards) so round 2 is the 1-card blind round
+    let s2 = 0;
+    while (blindBase.getPhase() !== 'round_over' && s2++ < 40) {
+      if (blindBase.getPhase() === 'trick_resolve') {
+        blindBase.resolvePendingTransition();
+      } else {
+        const tid = blindBase.getClientView('p1').currentTurnPlayerId!;
+        blindBase.handleAction(tid, blindBase.chooseMediumAction(tid)!);
+      }
+    }
+    expect(blindBase.handleAction('p1', { type: 'NEXT_ROUND' }).ok).toBe(true);
+
+    // Now we are in the 1-card blind round!
+    const v1 = blindBase.getClientView('p1');
     expect(v1.specific.bisca?.cardsThisRound).toBe(1);
     expect(v1.specific.bisca?.isBlindRound).toBe(true);
     expect(v1.myHand.length).toBe(1); // rendered face-down in UI so player can tap to flip/play
-    expect(engine.getObservation('p1').myHand.length).toBe(0); // bots never peek at own blind card
+    expect(blindBase.getObservation('p1').myHand.length).toBe(0); // bots never peek at own blind card
     expect(v1.handCounts['p1']).toBe(1);
     expect(Object.keys(v1.specific.bisca?.blindVisibleOpponentCards ?? {}).sort()).toEqual([
       'p2',
       'p3',
     ]);
-    // Everyone starts with 3 lives
-    expect(v1.specific.bisca?.lives).toEqual({ p1: 3, p2: 3, p3: 3 });
 
-    // Bidding order in Round 1: p1 -> p2 -> p3 (dealer)
     const dealerId = v1.specific.bisca!.dealerId;
     const firstId = v1.currentTurnPlayerId!;
     const secondId = ['p1', 'p2', 'p3'].find((id) => id !== firstId && id !== dealerId)!;
 
-    // Rig round 1 hands so firstId has Asso di Denari (to test blind choosing_asso!)
-    const rigged = engine.cloneWithDeterminization(firstId, {
+    // Rig 1-card blind hands so firstId has Asso di Denari
+    const rigged = blindBase.cloneWithDeterminization(firstId, {
       hands: {
         [firstId]: [{ id: 'denari-1', suit: 'denari', rank: 1, deck: 'italian40' }],
         [secondId]: [{ id: 'bastoni-2', suit: 'bastoni', rank: 2, deck: 'italian40' }],
@@ -112,6 +169,8 @@ describe('Bisca Trevigiana — Suit Hierarchy, Live Asso di Denari, Blind 1-Card
       },
       deck: [],
     }) as BiscaEngine;
+
+    const livesBefore = { ...rigged.getClientView('p1').specific.bisca!.lives };
 
     expect(rigged.handleAction(firstId, { type: 'BISCA_BID', bid: 0 }).ok).toBe(true);
     expect(rigged.handleAction(secondId, { type: 'BISCA_BID', bid: 0 }).ok).toBe(true);
@@ -122,52 +181,51 @@ describe('Bisca Trevigiana — Suit Hierarchy, Live Asso di Denari, Blind 1-Card
     expect(rigged.handleAction(dealerId, { type: 'BISCA_BID', bid: 1 }).ok).toBe(false);
     expect(rigged.handleAction(dealerId, { type: 'BISCA_BID', bid: 0 }).ok).toBe(true);
 
-    // Now firstId flips their blind card -> it's Asso di Denari -> enters choosing_asso phase!
+    // During playing phase, firstId's covered card MUST be playable!
+    expect(rigged.getClientView(firstId).playableCardIds).toEqual(['denari-1']);
+
+    // firstId taps covered card -> flips Asso di Denari -> enters choosing_asso phase!
     expect(rigged.handleAction(firstId, { type: 'PLAY_CARD', cardId: 'denari-1' }).ok).toBe(true);
     expect(rigged.getPhase()).toBe('choosing_asso');
     expect(rigged.getClientView(firstId).specific.bisca?.pendingAssoChoicePlayerId).toBe(firstId);
 
-    // firstId bid 0, so firstId chooses 'lowest' to avoid winning!
+    // firstId chooses 'lowest' to avoid winning!
     expect(rigged.handleAction(firstId, { type: 'BISCA_CHOOSE_ASSO', value: 'lowest' }).ok).toBe(true);
     expect(rigged.getPhase()).toBe('playing');
 
     expect(rigged.handleAction(secondId, { type: 'PLAY_CARD', cardId: 'bastoni-2' }).ok).toBe(true);
-    expect(rigged.handleAction(dealerId, { type: 'PLAY_CARD', cardId: 'spade-1' }).ok).toBe(true);
+    const lastPlayRes = rigged.handleAction(dealerId, { type: 'PLAY_CARD', cardId: 'spade-1' });
+    expect(lastPlayRes.ok).toBe(true);
+    expect(lastPlayRes.scheduleResolveMs).toBe(1500);
     expect(rigged.getPhase()).toBe('trick_resolve');
+    // Winner MUST be exposed during trick_resolve for UI highlight!
+    expect(rigged.getClientView('p1').specific.pendingTrickWinnerId).toBe(dealerId);
+
     rigged.resolvePendingTransition();
 
     // dealerId won the trick with spade-1 (since denari-1 was set to 'lowest'), so dealerId loses 1 life!
     const after = rigged.getClientView('p1');
-    expect(after.specific.bisca?.lives[dealerId]).toBe(2);
-    expect(after.specific.bisca?.lives[firstId]).toBe(3);
-    expect(after.specific.bisca?.lives[secondId]).toBe(3);
+    expect(after.specific.bisca?.lives[dealerId]).toBe(Math.max(0, livesBefore[dealerId] - 1));
+    expect(after.specific.bisca?.lives[firstId]).toBe(livesBefore[firstId]);
+    expect(after.specific.bisca?.lives[secondId]).toBe(livesBefore[secondId]);
   });
 
   it('Medium & Expert Bisca bots choose assoValue="highest" to win and assoValue="lowest" to lose', () => {
     const players = makePlayers(2);
     const base = new BiscaEngine(players, {
       maxPlayers: 2,
-      biscaMaxCards: 3,
+      biscaMaxCards: 2,
       biscaPattern: 'up-only',
     });
     base.start();
 
-    // Advance past round 1 (1-card blind) to round 2 (2 cards visible)
-    let safety = 0;
-    while (base.getPhase() !== 'round_over' && safety++ < 25) {
-      if (base.getPhase() === 'trick_resolve') {
-        base.resolvePendingTransition();
-      } else {
-        const tid = base.getClientView('p1').currentTurnPlayerId!;
-        base.handleAction(tid, base.chooseMediumAction(tid)!);
-      }
-    }
-    base.handleAction('p1', { type: 'NEXT_ROUND' });
+    // Round 1 starts directly at 2 visible cards!
+    expect(base.getClientView('p1').specific.bisca?.cardsThisRound).toBe(2);
 
     const leader = base.getClientView('p1').currentTurnPlayerId!;
     const follower = leader === 'p1' ? 'p2' : 'p1';
 
-    // Case 1: follower holds denari-1 + bastoni-2, needs to WIN (bid 2) -> must play denari-1 as 'highest'
+    // Case 1: follower holds denari-1 + spade-1, needs to WIN (bid 2) -> must play denari-1 as 'highest'
     const detWin = base.cloneWithDeterminization(follower, {
       hands: {
         [leader]: [
@@ -433,12 +491,12 @@ describe('3-Tier Bot AI (easy / medium / expert ISMCTS) across all 5 games', () 
 });
 
 describe('Authentic Italian Rules: 3p Briscola, 3p Tressette, 4p Scopone, Scopa Asso Piglia Tutto, Briscola a 5 & Voice Auction', () => {
-  it('Scopa Asso Piglia Tutto: Ace sweeps entire non-empty table without free Scopa on mixed cards', () => {
+  it('Scopa Asso Piglia Tutto, Ace on empty table, Re Bello (+1) & clearing Scopa effect', () => {
     const players = makePlayers(2);
     const engine = new ScopaEngine(players, { maxPlayers: 2, scopaTargetScore: 11 });
     engine.start();
 
-    // Verify findCaptureOptions sweeps all table cards on Ace
+    // 1. Ace sweeps entire non-empty table
     const table = [
       { id: 'coppe-7', suit: 'coppe' as const, rank: 7, deck: 'italian40' as const },
       { id: 'denari-10', suit: 'denari' as const, rank: 10, deck: 'italian40' as const },
@@ -451,10 +509,86 @@ describe('Authentic Italian Rules: 3p Briscola, 3p Tressette, 4p Scopone, Scopa 
     expect(opts.length).toBe(1);
     expect(opts[0].map((c) => c.id)).toEqual(['coppe-7', 'denari-10', 'bastoni-4']);
 
-    // Playing Ace on empty table drops it (no capture)
+    // 2. Ace on EMPTY table returns [[]] -> captures itself, does NOT stay on table, and is NOT a Scopa!
     expect(
       engine.findCaptureOptions({ id: 'spade-1', suit: 'spade', rank: 1, deck: 'italian40' }, [])
-    ).toEqual([]);
+    ).toEqual([[]]);
+
+    // End-to-end test on 4p Scopone (starts with EMPTY table!):
+    const p4 = makePlayers(4);
+    p4.forEach((p, idx) => (p.team = (idx % 2) as 0 | 1));
+    const scopone = new ScopaEngine(p4, { maxPlayers: 4, scopaTargetScore: 11 });
+    scopone.start();
+    const firstTurn = scopone.getClientView('p1').currentTurnPlayerId!;
+    const riggedEmpty = scopone.cloneWithDeterminization(firstTurn, {
+      hands: {
+        p1: [
+          { id: 'spade-1', suit: 'spade', rank: 1, deck: 'italian40' },
+          { id: 'coppe-5', suit: 'coppe', rank: 5, deck: 'italian40' },
+        ],
+        p2: [
+          { id: 'bastoni-5', suit: 'bastoni', rank: 5, deck: 'italian40' },
+          { id: 'denari-10', suit: 'denari', rank: 10, deck: 'italian40' },
+        ],
+        p3: [
+          { id: 'spade-3', suit: 'spade', rank: 3, deck: 'italian40' },
+          { id: 'coppe-10', suit: 'coppe', rank: 10, deck: 'italian40' },
+        ],
+        p4: [
+          { id: 'bastoni-3', suit: 'bastoni', rank: 3, deck: 'italian40' },
+          { id: 'denari-7', suit: 'denari', rank: 7, deck: 'italian40' },
+        ],
+      },
+      deck: [],
+    }) as ScopaEngine;
+
+    // p1 plays Ace on empty table -> Ace captures itself, table remains empty, NO Scopa!
+    expect(riggedEmpty.handleAction('p1', { type: 'PLAY_CARD', cardId: 'spade-1' }).ok).toBe(true);
+    const vAfterAce = riggedEmpty.getClientView('p1');
+    expect(vAfterAce.specific.scopaTableCards?.length).toBe(0);
+    expect(vAfterAce.specific.capturedCounts?.['team-0']).toBe(1);
+    expect(vAfterAce.specific.scopaCounts?.['team-0']).toBe(0);
+    expect(vAfterAce.specific.lastScopaCapture?.isScopa).toBe(false);
+    expect(vAfterAce.lastEventEffect?.type).not.toBe('scopa');
+
+    // p2 drops bastoni-5 -> p3 plays spade-3 (drops) -> wait: let's test Scopa banner clearing:
+    // Play a normal Scopa and verify next card clears lastEventEffect from 'scopa'
+    expect(riggedEmpty.handleAction('p2', { type: 'PLAY_CARD', cardId: 'bastoni-5' }).ok).toBe(true);
+    expect(riggedEmpty.handleAction('p3', { type: 'PLAY_CARD', cardId: 'spade-3' }).ok).toBe(true);
+    expect(riggedEmpty.handleAction('p4', { type: 'PLAY_CARD', cardId: 'bastoni-3' }).ok).toBe(true);
+    // p1 plays coppe-5 -> takes bastoni-5 and empties table -> real SCOPA!
+    expect(riggedEmpty.handleAction('p1', { type: 'PLAY_CARD', cardId: 'coppe-5' }).ok).toBe(true);
+    expect(riggedEmpty.getClientView('p1').lastEventEffect?.type).toBe('scopa');
+    expect(riggedEmpty.getClientView('p1').specific.lastScopaCapture?.isScopa).toBe(true);
+
+    // Next move by p2 (drops denari-10) MUST clear the Scopa effect & lastScopaCapture!
+    expect(riggedEmpty.handleAction('p2', { type: 'PLAY_CARD', cardId: 'denari-10' }).ok).toBe(true);
+    expect(riggedEmpty.getClientView('p1').lastEventEffect?.type).toBe('card_play');
+    expect(riggedEmpty.getClientView('p1').specific.lastScopaCapture).toBeUndefined();
+
+    // p3 captures denari-10 (Re Bello!) with coppe-10; p4 drops denari-7 -> round ends!
+    expect(riggedEmpty.handleAction('p3', { type: 'PLAY_CARD', cardId: 'coppe-10' }).ok).toBe(true);
+    expect(riggedEmpty.handleAction('p4', { type: 'PLAY_CARD', cardId: 'denari-7' }).ok).toBe(true);
+
+    const endView = riggedEmpty.getClientView('p1');
+    expect(['round_over', 'game_over']).toContain(endView.phase);
+    const br = endView.specific.scopaBreakdown!;
+    expect(br).toBeDefined();
+    const team0 = br.find((b) => b.key === 'team-0')!;
+    const team1 = br.find((b) => b.key === 'team-1')!;
+    // team-0 captured denari-10 (Re Bello) -> +1 point for Re Bello!
+    expect(team0.hasReBello).toBe(true);
+    expect(team0.pointsReBello).toBe(1);
+    expect(team1.hasReBello).toBe(false);
+    expect(team1.pointsReBello).toBe(0);
+    expect(team0.totalRoundPoints).toBe(
+      team0.pointsCards +
+        team0.pointsDenari +
+        team0.pointsSettebello +
+        team0.pointsReBello +
+        team0.pointsPrimiera +
+        team0.pointsScope
+    );
   });
 
   it('Briscola in 3: removes a random 2 (39 cards) and completes a full match with bots', () => {
